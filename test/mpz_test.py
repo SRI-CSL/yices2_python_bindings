@@ -1,0 +1,40 @@
+import unittest
+
+from unittest import mock
+
+import yices_api as yapi
+
+from yices import _mpz
+from yices._mpz import mpz_int, temp_mpz
+from yices.Yices import Yices
+from yices.YicesException import YicesException
+
+
+class TestMpz(unittest.TestCase):
+
+    def setUp(self):
+        Yices.init()
+
+    def tearDown(self):
+        Yices.exit()
+
+    def test_roundtrip(self):
+        for v in (0, 1, -1, 7, 2**63, -2**63 - 1, 2**200):
+            with temp_mpz(v) as z:
+                self.assertEqual(mpz_int(z), v)
+
+    def test_cleared_once(self):
+        with mock.patch.object(_mpz, '_clear', wraps=_mpz._clear) as clear:
+            with temp_mpz(5):
+                self.assertEqual(clear.call_count, 0)
+            self.assertEqual(clear.call_count, 1)
+            with self.assertRaises(RuntimeError):
+                with temp_mpz(5):
+                    raise RuntimeError('boom')
+            self.assertEqual(clear.call_count, 2)
+
+    def test_no_gmp(self):
+        with mock.patch.object(yapi, 'hasGMP', return_value=False):
+            with self.assertRaises(YicesException):
+                with temp_mpz(1):
+                    pass
