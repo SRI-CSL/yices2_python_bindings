@@ -1,6 +1,9 @@
 import unittest
 
 from fractions import Fraction
+from unittest import mock
+
+import yices_api as yapi
 
 from yices.Config import Config
 from yices.Context import Context
@@ -305,4 +308,88 @@ class TestModels(unittest.TestCase):
         with unittest.mock.patch.object(yapi, 'hasGMP', return_value=False):
             with self.assertRaises(YicesException):
                 mdl.get_value(small)
+        mdl.dispose()
+
+    def test_finite_field_builders(self):
+        ff_t = Types.ff_type(7)
+        x = define_const('ffx', ff_t)
+        y = define_const('ffy', ff_t)
+        z = define_const('ffz', ff_t)
+        i = define_const('ffi', int_t)
+        mdl = Model()
+        mdl.set_ff(x, 3)
+        self.assertEqual(mdl.get_value(x), 3)
+        self.assertEqual(mdl.get_ff_value(x), (3, 7))
+        mdl.set_ff(y, 7 + 5)                      # reduced modulo the order
+        self.assertEqual(mdl.get_ff_value(y), (5, 7))
+        with self.assertRaises(YicesException):
+            mdl.set_ff(i, 3)
+        with mock.patch.object(yapi, 'hasGMP', return_value=False):
+            with self.assertRaises(YicesException):
+                mdl.set_ff(z, 1)
+            with self.assertRaises(YicesException):
+                mdl.get_ff_value(x)
+        mdl.dispose()
+
+    def test_simple_setters(self):
+        mdl = Model()
+        i = define_const('si', int_t)
+        mdl.set_term(i, Terms.integer(5))
+        self.assertEqual(mdl.get_integer_value(i), 5)
+        r1 = define_const('sr1', real_t)
+        mdl.set_double(r1, 0.5)
+        self.assertEqual(mdl.get_float_value(r1), 0.5)
+        r2 = define_const('sr2', real_t)
+        mdl.set_float(r2, 0.25)
+        self.assertEqual(mdl.get_float_value(r2), 0.25)
+        s = define_const('ss', Types.new_scalar_type(3))
+        mdl.set_scalar(s, 2)
+        self.assertEqual(mdl.get_scalar_value(s), 2)
+        j = define_const('sj', int_t)
+        with self.assertRaises(YicesException):
+            mdl.set_term(j, i)                    # i is not a constant
+        mdl.dispose()
+
+    def test_tuple_builders(self):
+        mdl = Model()
+        a = define_const('ta', int_t)
+        b = define_const('tb', bool_t)
+        mdl.set_integer(a, 3)
+        mdl.set_bool(b, True)
+        ya, yb = mdl.get_yval(a), mdl.get_yval(b)
+        tup = mdl.make_tuple([ya, yb])
+        self.assertEqual(mdl.get_value_from_yval(tup), (3, True))
+        tup_t = Types.new_tuple_type([int_t, bool_t])
+        t = define_const('tt', tup_t)
+        mdl.set_tuple(t, [ya, yb])
+        self.assertEqual(mdl.get_value(t), (3, True))
+        u = define_const('tu', tup_t)
+        mdl.set_yval(u, tup)
+        self.assertEqual(mdl.get_value(u), (3, True))
+        with self.assertRaises(YicesException):
+            mdl.make_tuple([])
+        with self.assertRaises(YicesException):
+            mdl.set_tuple(define_const('tv', tup_t), [])
+        mdl.dispose()
+
+    def test_function_builders(self):
+        mdl = Model()
+        fun_t = Types.new_function_type([int_t], int_t)
+        mapping = mdl.make_mapping([mdl.get_yval(Terms.integer(3))], mdl.get_yval(Terms.integer(10)))
+        default = mdl.get_yval(Terms.integer(0))
+        g = define_const('fg', fun_t)
+        mdl.set_function(g, [mapping], default)
+        h = define_const('fh', fun_t)
+        mdl.set_yval(h, mdl.make_function(fun_t, [mapping], default))
+        for fun in (g, h):
+            self.assertEqual(mdl.get_value(Terms.application(fun, [Terms.integer(3)])), 10)
+            self.assertEqual(mdl.get_value(Terms.application(fun, [Terms.integer(4)])), 0)
+        with self.assertRaises(YicesException):
+            mdl.make_function(int_t, [mapping], default)
+        with self.assertRaises(YicesException):
+            mdl.make_mapping([], default)         # no function type has arity 0
+        # a function given only by its default value is fine
+        k = define_const('fk', fun_t)
+        mdl.set_yval(k, mdl.make_function(fun_t, [], default))
+        self.assertEqual(mdl.get_value(Terms.application(k, [Terms.integer(7)])), 0)
         mdl.dispose()

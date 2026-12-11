@@ -14,9 +14,16 @@ from fractions import Fraction
 
 import yices_api as yapi
 
+from ._mpz import mpz_int, temp_mpz
 from .Yvals import Yval
 from .YicesException import YicesException
 from .Yices import Yices
+
+
+def _yval_array(yvals):
+    """Makes a C array of node descriptors (yapi.yval_t) from a python sequence."""
+    return (yapi.yval_t * len(yvals))(*yvals)
+
 
 class Model:
 
@@ -157,6 +164,117 @@ class Model:
         if errcode == -1:
             raise YicesException('yices_model_set_bv_from_array')
 
+    # new in 2.8.0
+    def set_ff(self, term, value):
+        """set the value of a finite-field term (a Python int, which is reduced modulo the order of the field)."""
+        with temp_mpz(value) as val:
+            errcode = yapi.yices_model_set_ff_mpz(self.model, term, val)
+            if errcode == -1:
+                raise YicesException('yices_model_set_ff_mpz')
+
+    # new in 2.7.0
+    def set_term(self, var, value):
+        """set the value of the uninterpreted term var to the constant term value."""
+        errcode = yapi.yices_model_set_term(self.model, var, value)
+        if errcode == -1:
+            raise YicesException('yices_model_set_term')
+
+    # new in 2.7.0
+    def set_double(self, term, value):
+        """set the value of a real term from a Python float."""
+        errcode = yapi.yices_model_set_double(self.model, term, value)
+        if errcode == -1:
+            raise YicesException('yices_model_set_double')
+
+    # new in 2.7.0
+    def set_float(self, term, value):
+        """set the value of a real term from a Python float, rounded to single precision."""
+        errcode = yapi.yices_model_set_float(self.model, term, value)
+        if errcode == -1:
+            raise YicesException('yices_model_set_float')
+
+    # new in 2.7.0
+    def set_scalar(self, term, index):
+        """set the value of a term of scalar or uninterpreted type to the constant with the given index."""
+        errcode = yapi.yices_model_set_scalar(self.model, term, index)
+        if errcode == -1:
+            raise YicesException('yices_model_set_scalar')
+
+    # Values that are not atoms (tuples, mappings, functions) are described by node descriptors
+    # (yapi.yval_t), which are only meaningful for the model that produced them.
+
+    def get_yval(self, term):
+        """Returns the node descriptor (a yapi.yval_t) of the value of the term in the model."""
+        yval = yapi.yval_t()
+        errcode = yapi.yices_get_value(self.model, term, yval)
+        if errcode == -1:
+            raise YicesException('yices_get_value')
+        return yval
+
+    # new in 2.7.0
+    def set_yval(self, term, yval):
+        """set the value of the uninterpreted term to the value described by the node descriptor yval."""
+        errcode = yapi.yices_model_set_yval(self.model, term, yval)
+        if errcode == -1:
+            raise YicesException('yices_model_set_yval')
+
+    # new in 2.8.0
+    def make_tuple(self, yvals):
+        """Returns the node descriptor of the tuple whose components are described by the list of node descriptors yvals."""
+        if len(yvals) == 0:
+            raise YicesException(msg='Model.make_tuple: yvals must not be empty\n')
+        tup = yapi.yval_t()
+        errcode = yapi.yices_model_make_tuple(self.model, len(yvals), _yval_array(yvals), tup)
+        if errcode == -1:
+            raise YicesException('yices_model_make_tuple')
+        return tup
+
+    # new in 2.8.0
+    def set_tuple(self, term, yvals):
+        """set the value of a tuple term to the tuple whose components are described by the list of node descriptors yvals."""
+        if len(yvals) == 0:
+            raise YicesException(msg='Model.set_tuple: yvals must not be empty\n')
+        errcode = yapi.yices_model_set_tuple(self.model, term, len(yvals), _yval_array(yvals))
+        if errcode == -1:
+            raise YicesException('yices_model_set_tuple')
+
+    # new in 2.8.0
+    def make_mapping(self, args, value):
+        """Returns the node descriptor of the mapping [args -> value] (both given as node descriptors)."""
+        if len(args) == 0:
+            # the library accepts this, but no function type has arity 0
+            raise YicesException(msg='Model.make_mapping: args must not be empty\n')
+        mapping = yapi.yval_t()
+        errcode = yapi.yices_model_make_mapping(self.model, len(args), _yval_array(args), value, mapping)
+        if errcode == -1:
+            raise YicesException('yices_model_make_mapping')
+        return mapping
+
+    # new in 2.8.0
+    def make_function(self, fun_type, mappings, default):
+        """Returns the node descriptor of a function of type fun_type, given by a list of mappings and a default value."""
+        fun = yapi.yval_t()
+        errcode = yapi.yices_model_make_function(self.model, fun_type, len(mappings), _yval_array(mappings), default, fun)
+        if errcode == -1:
+            raise YicesException('yices_model_make_function')
+        return fun
+
+    # new in 2.8.0
+    def set_function(self, term, mappings, default):
+        """set the value of a function term, given by a list of mappings and a default value (node descriptors)."""
+        errcode = yapi.yices_model_set_function(self.model, term, len(mappings), _yval_array(mappings), default)
+        if errcode == -1:
+            raise YicesException('yices_model_set_function')
+
+    # new in 2.8.0
+    def get_ff_value(self, term):
+        """Returns the value of a finite-field term as the pair (value, order) of Python ints."""
+        with temp_mpz() as val, temp_mpz() as order:
+            errcode = yapi.yices_get_ff_value(self.model, term, val, order)
+            if errcode == -1:
+                raise YicesException('yices_get_ff_value')
+            return (mpz_int(val), mpz_int(order))
+
     def formula_true_in_model(self, term):
         return yapi.yices_formula_true_in_model(self.model, term) == 1
         #return Yices.formula_true_in_model(self.model, term) == 1
@@ -188,15 +306,13 @@ class Model:
 
     def get_value_from_ff_yval(self, yval):
         """Returns the value of a finite-field node as a Python int in the range [0, order)."""
-        if not yapi.hasGMP():
-            # yices_new_mpz returns None without GMP, and the library would be given NULL
-            raise YicesException(msg='Model.get_value_from_ff_yval: finite-field values need the GMP library, which is not available\n')
-        val = yapi.yices_new_mpz()
-        order = yapi.yices_new_mpz()
-        errcode = yapi.yices_val_get_ff(self.model, yval, val, order)
-        if errcode == -1:
-            raise YicesException('yices_val_get_ff')
-        return yapi.yices_get_mpz_int(val)
+        # temp_mpz raises a YicesException without GMP (the library would be given NULL mpz values)
+        # and clears the two mpz objects, which this method used to leak
+        with temp_mpz() as val, temp_mpz() as order:
+            errcode = yapi.yices_val_get_ff(self.model, yval, val, order)
+            if errcode == -1:
+                raise YicesException('yices_val_get_ff')
+            return mpz_int(val)
 
     def get_value_from_bool_yval(self, yval):
         value = ctypes.c_int32()
