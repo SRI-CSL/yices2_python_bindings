@@ -1,7 +1,7 @@
 """ The Types class provides Pythonesque static methods for constructing and manipulating yices' types."""
 import yices_api as yapi
 
-from ._argcheck import check_uint32
+from ._argcheck import check_id, check_ids, check_name, check_uint32
 from ._mpz import mpz_int, temp_mpz
 from .YicesException import YicesException
 
@@ -167,7 +167,8 @@ class Types:
     @staticmethod
     def type_constructor(name, arity):
         """Creates a type constructor with the given name and arity (arity >= 1), and returns its macro id."""
-        macro = yapi.yices_type_constructor(name, check_uint32(arity, 'Types.type_constructor: arity'))
+        macro = yapi.yices_type_constructor(check_name(name, 'Types.type_constructor'),
+                                            check_uint32(arity, 'Types.type_constructor: arity'))
         if macro == -1:
             raise YicesException('yices_type_constructor')
         return macro
@@ -180,7 +181,8 @@ class Types:
         - tvars is a non-empty list of distinct type variables (see type_variable)
         - body is a type, usually built from the type variables
         """
-        macro = yapi.yices_type_macro(name, len(tvars), yapi.make_type_array(tvars), body)
+        macro = yapi.yices_type_macro(check_name(name, 'Types.type_macro'), len(tvars),
+                                      yapi.make_type_array(check_ids(tvars)), check_id(body))
         if macro == -1:
             raise YicesException('yices_type_macro')
         return macro
@@ -189,7 +191,7 @@ class Types:
     @staticmethod
     def instance_type(macro, types):
         """Instantiates the macro or constructor with the given macro id on the list of types."""
-        tau = yapi.yices_instance_type(macro, len(types), yapi.make_type_array(types))
+        tau = yapi.yices_instance_type(check_id(macro), len(types), yapi.make_type_array(check_ids(types)))
         if tau == Types.NULL_TYPE:
             raise YicesException('yices_instance_type')
         return tau
@@ -198,7 +200,7 @@ class Types:
     @staticmethod
     def get_macro_by_name(name):
         """Returns the macro id of the macro or constructor with the given name, or None if there is none."""
-        macro = yapi.yices_get_macro_by_name(name)
+        macro = yapi.yices_get_macro_by_name(check_name(name, 'Types.get_macro_by_name'))
         if macro == -1:
             return None
         return macro
@@ -212,6 +214,7 @@ class Types:
         N.B. the library reports this only through its error state, so any error pending from an
         earlier call is cleared first.
         """
+        macro = check_id(macro, 'Types.delete_type_macro: macro')
         yapi.yices_clear_error()
         yapi.yices_delete_type_macro(macro)
         if yapi.yices_error_code() != yapi.YICES_NO_ERROR:
@@ -221,7 +224,7 @@ class Types:
     @staticmethod
     def remove_type_macro_name(name):
         """Removes the name of a macro or constructor, which stays usable through its macro id (no-op for an unknown name)."""
-        yapi.yices_remove_type_macro_name(name)
+        yapi.yices_remove_type_macro_name(check_name(name, 'Types.remove_type_macro_name'))
 
 
     # recognizers
@@ -246,13 +249,14 @@ class Types:
     def is_bitvector(tau):
         return bool(yapi.yices_type_is_bitvector(tau))
 
-    # new in 2.8.0 (yices_type_is_ff itself was added after the 2.8.0 release of the library)
+    # new in 2.8.0 (yices_type_is_ff itself is new in libyices 2.8.1: it is not in the 2.8.0 release)
     @staticmethod
     def is_ff(tau):
         """Returns True if tau is a finite-field type.
 
-        Raises a YicesException if the library is too old to have yices_type_is_ff.
+        Raises a YicesException if the library is too old to have yices_type_is_ff (libyices 2.8.1).
         """
+        tau = check_id(tau, 'Types.is_ff: tau')
         try:
             return bool(yapi.yices_type_is_ff(tau))
         except yapi.YicesAPIException as exc:
@@ -298,14 +302,15 @@ class Types:
             raise YicesException('yices_scalar_type_card')
         return retval
 
-    # new in 2.8.0 (yices_ff_type_order itself was added after the 2.8.0 release of the library)
+    # new in 2.8.0 (yices_ff_type_order itself is new in libyices 2.8.1: it is not in the 2.8.0 release)
     @staticmethod
     def ff_type_order(tau):
         """Returns the order of the finite-field type tau, as a Python int.
 
         Raises a YicesException if tau is not a finite-field type, or if the library is too old
-        to have yices_ff_type_order.
+        to have yices_ff_type_order (libyices 2.8.1).
         """
+        tau = check_id(tau, 'Types.ff_type_order: tau')
         with temp_mpz() as order:
             try:
                 errcode = yapi.yices_ff_type_order(tau, order)

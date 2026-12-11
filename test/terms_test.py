@@ -349,6 +349,33 @@ class TestTerms(unittest.TestCase):
                 Terms.ffsum_component(s, bad)
 
     @needs_gmp
+    def test_finite_field_term_ids_do_not_wrap_around(self):
+        """ctypes would wrap 2**32 + x around to x, and the function would act on x."""
+        x = Terms.new_uninterpreted_term(Types.ff_type(7))
+        bad = x + 2**32
+        calls = [lambda: Terms.ff_add(bad, x), lambda: Terms.ff_add(x, bad),
+                 lambda: Terms.ff_sub(bad, x), lambda: Terms.ff_sub(x, bad),
+                 lambda: Terms.ff_mul(bad, x), lambda: Terms.ff_mul(x, bad),
+                 lambda: Terms.ff_neg(bad), lambda: Terms.ff_square(bad), lambda: Terms.ff_power(bad, 2),
+                 lambda: Terms.ff_sum([x, bad]), lambda: Terms.ff_product([bad, x]),
+                 lambda: Terms.ff_eq_atom(bad, x), lambda: Terms.ff_eq_atom(x, bad),
+                 lambda: Terms.ff_neq_atom(bad, x), lambda: Terms.ff_neq_atom(x, bad),
+                 lambda: Terms.ff_eq0_atom(bad), lambda: Terms.ff_neq0_atom(bad),
+                 lambda: Terms.is_ff(bad), lambda: Terms.ff_const_value(bad), lambda: Terms.ffsum_component(bad, 0)]
+        for i, call in enumerate(calls):
+            with self.assertRaises(YicesException, msg='call {0}'.format(i)):
+                call()
+        for call in (lambda: Terms.ff_neg(1.5), lambda: Terms.ff_sum([x, None]), lambda: Terms.ff_power(x, 2.0)):
+            with self.assertRaises(TypeError):
+                call()
+
+    @needs_gmp
+    def test_finite_field_constant_of_many_digits(self):
+        """Python 3.11 refuses to convert an int of more than 4300 decimal digits to or from a str."""
+        order = 2**127 - 1
+        self.assertEqual(Terms.ff_const_value(Terms.ff_const(3**10000, order)), pow(3, 10000, order))
+
+    @needs_gmp
     def test_finite_field_power_exponent(self):
         # the exponent is a C uint32: larger or negative values must not wrap around silently
         x = Terms.new_uninterpreted_term(Types.ff_type(7))

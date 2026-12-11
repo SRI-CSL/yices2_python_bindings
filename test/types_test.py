@@ -64,6 +64,18 @@ class TestTypes(unittest.TestCase):
         self.assertEqual(type_v[2], tup2_t)
         self.assertEqual(type_v[3], tup3_t)
 
+    @needs_ff_queries
+    def test_finite_field_type_ids_do_not_wrap_around(self):
+        """ctypes would wrap 2**32 + tau around to tau, so Types.is_ff(2**32 + tau) was True."""
+        ff_t = Types.ff_type(7)
+        for bad in (ff_t + 2**32, ff_t - 2**32, 2**31):
+            with self.assertRaises(YicesException, msg=bad):
+                Types.is_ff(bad)
+            with self.assertRaises(YicesException, msg=bad):
+                Types.ff_type_order(bad)
+        with self.assertRaises(TypeError):
+            Types.is_ff(1.5)
+
     @needs_gmp
     def test_finite_field_types(self):
         t7 = Types.ff_type(7)
