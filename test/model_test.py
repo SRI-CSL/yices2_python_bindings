@@ -276,3 +276,26 @@ class TestModels(unittest.TestCase):
         self.assertEqual(val, frac)
 
         mdl.dispose()
+
+    def test_finite_field_values(self):
+        """Model.get_value must handle finite-field values (YVAL_FINITEFIELD), up to arbitrary precision."""
+        import yices_api as yapi   # pylint: disable=C0415
+
+        # 2^127 - 1 is prime: a value larger than 64 bits exercises the mpz -> int conversion
+        order = 2**127 - 1
+        ff_t = yapi.yices_ff_type(yapi.yices_new_mpz(str(order)))
+        self.assertGreaterEqual(ff_t, 0)
+        small = define_const('ff_small', ff_t)
+        big = define_const('ff_big', ff_t)
+
+        mdl = Model()
+        big_val = 2**100 + 12345
+        self.assertEqual(yapi.yices_model_set_ff_mpz(mdl.model, small, yapi.yices_new_mpz(7)), 0)
+        self.assertEqual(yapi.yices_model_set_ff_mpz(mdl.model, big, yapi.yices_new_mpz(str(big_val))), 0)
+        self.assertEqual(mdl.get_value(small), 7)
+        self.assertEqual(mdl.get_value(big), big_val)
+        # values are reduced modulo the order
+        wrapped = define_const('ff_wrapped', ff_t)
+        self.assertEqual(yapi.yices_model_set_ff_mpz(mdl.model, wrapped, yapi.yices_new_mpz(str(order + 5))), 0)
+        self.assertEqual(mdl.get_value(wrapped), 5)
+        mdl.dispose()
