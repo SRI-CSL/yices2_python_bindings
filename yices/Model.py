@@ -23,6 +23,7 @@ class Model:
     GEN_DEFAULT    = yapi.YICES_GEN_DEFAULT
     GEN_BY_SUBST   = yapi.YICES_GEN_BY_SUBST
     GEN_BY_PROJ    = yapi.YICES_GEN_BY_PROJ
+    GEN_BY_PROJ_WIDE = yapi.YICES_GEN_BY_PROJ_WIDE
 
 
     __population = 0
@@ -185,6 +186,18 @@ class Model:
             raise YicesException('yices_val_get_double')
         return val.value
 
+    def get_value_from_ff_yval(self, yval):
+        """Returns the value of a finite-field node as a Python int in the range [0, order)."""
+        if not yapi.hasGMP():
+            # yices_new_mpz returns None without GMP, and the library would be given NULL
+            raise YicesException(msg='Model.get_value_from_ff_yval: finite-field values need the GMP library, which is not available\n')
+        val = yapi.yices_new_mpz()
+        order = yapi.yices_new_mpz()
+        errcode = yapi.yices_val_get_ff(self.model, yval, val, order)
+        if errcode == -1:
+            raise YicesException('yices_val_get_ff')
+        return yapi.yices_get_mpz_int(val)
+
     def get_value_from_bool_yval(self, yval):
         value = ctypes.c_int32()
         errcode =  yapi.yices_val_get_bool(self.model, yval, value)
@@ -278,6 +291,8 @@ class Model:
             return self.get_value_from_bv_yval(yval)
         if tag == Yval.ALGEBRAIC:
             return self.get_value_from_algebraic_yval(yval)
+        if tag == Yval.FINITEFIELD:
+            return self.get_value_from_ff_yval(yval)
         if tag == Yval.TUPLE:
             return self.get_value_from_tuple_yval(yval)
         if tag == Yval.MAPPING:

@@ -45,14 +45,18 @@ from ctypes import (
     byref,
     CDLL,
     cast,
+    create_string_buffer,
     c_char_p,
     c_double,
+    c_float,
     c_int,
     c_uint,
     c_int32,
     c_uint32,
     c_int64,
     c_uint64,
+    c_long,
+    sizeof,
     c_ulong,
     c_size_t,
     c_void_p,
@@ -106,6 +110,7 @@ def yices_python_info_main():
 # 1.1.4    -  2.6.2    -  07/10/2020     -  Profiling stuff                                    #
 # 1.1.5    -  2.6.4    -  12/06/2021     -  new 2.6.4 API routines                             #
 # 1.1.6    -  2.6.5    -  12/16/2024     -  new 2.6.5 API routines                             #
+# 1.2.0    -  2.8.0    -  12/10/2026     -  new 2.7.0/2.8.0 API routines, fixes                #
 ################################################################################################
 
 #
@@ -113,13 +118,13 @@ def yices_python_info_main():
 # while the bindings are moving so fast we should keep them separate.
 #
 #
-yices_python_version = '1.1.6'
+yices_python_version = '1.2.0'
 
 #
 # 1.0.1 needs yices_has_mcsat
 # 1.0.1-7 needs the _fd api additions that appear in 2.5.4
 # 1.1.0 hooks into the new unsat core stuff
-yices_recommended_version = '2.6.5'
+yices_recommended_version = '2.8.0'
 
 #iam: 10/4/2017 try to make the user experience a little more pythony.
 #BD suggests doing this in the loadYices routine; he might be right
@@ -278,7 +283,7 @@ def yices_has_mcsat():
 
 # new in 2.6.2
 # int32_t yices_is_thread_safe(void)
-libyices.yices_has_mcsat.restype = c_int32
+libyices.yices_is_thread_safe.restype = c_int32
 def yices_is_thread_safe():
     """Returns 1 if the yices library has been compiled for thread safety, 0 otherwise."""
     return libyices.yices_is_thread_safe()
@@ -336,13 +341,17 @@ def hasGMP():
     if libgmppath is None:
         libgmpFailed = True
         return False
-    libgmp = CDLL(libgmppath)
-    if libgmp is not None:
-        sys.stderr.write('\nLoading gmp library from {0}.\n'.format(libgmppath))
-        libgmpFailed = False
-        return True
-    libgmpFailed = True
-    return False
+    try:
+        libgmp = CDLL(libgmppath)
+    except OSError as exception:
+        # CDLL raises when the library cannot be loaded (it does not return None)
+        sys.stderr.write('\nCould not load the gmp library {0}: {1}.\n'.format(libgmppath, exception))
+        libgmp = None
+        libgmpFailed = True
+        return False
+    sys.stderr.write('\nLoading gmp library from {0}.\n'.format(libgmppath))
+    libgmpFailed = False
+    return True
 
 # From yices_limits.h
 
@@ -359,14 +368,14 @@ MAX_INT32_SIZE = 2147483647
 error_code_t = c_uint32 # an enum type, in yices_types.h
 term_t = c_int32
 type_t = c_int32
-term_constructor_t = c_uint # an enum type, in yices_types.h
+term_constructor_t = c_int # an enum type, in yices_types.h (signed: it includes YICES_CONSTRUCTOR_ERROR = -1)
 ctx_config_t = c_void_p # an opaque type, in yices_types.h
 context_t = c_void_p # an opaque type, in yices_types.h
 smt_status_t = c_uint # an enum type, in yices_types.h
 param_t = c_void_p # an opaque type, in yices_types.h
 model_t = c_void_p # an opaque type, in yices_types.h
 yval_tag_t = c_uint
-yices_gen_mode_t = c_void_p
+yices_gen_mode_t = c_uint # an enum type, in yices_types.h
 
 class error_report_t(Structure):
     """The cause of an API error is stored in an error_report structure."""
@@ -461,15 +470,21 @@ class lp_algebraic_number_t(Structure):
 #from yices_types.h:
 
 #yval_tag_t:  yval node_tag values
+#
+# N.B. the finite-field entries (introduced in 2.7.0) are inserted in the
+# middle of the C enums, so every constant after them has a different
+# value than in the 2.6.x bindings.  These values must match yices_types.h.
+#
 YVAL_UNKNOWN = 0
 YVAL_BOOL = 1
 YVAL_RATIONAL = 2
 YVAL_ALGEBRAIC = 3
-YVAL_BV = 4
-YVAL_SCALAR = 5
-YVAL_TUPLE = 6
-YVAL_FUNCTION = 7
-YVAL_MAPPING = 8
+YVAL_FINITEFIELD = 4
+YVAL_BV = 5
+YVAL_SCALAR = 6
+YVAL_TUPLE = 7
+YVAL_FUNCTION = 8
+YVAL_MAPPING = 9
 
 
 #smt_status_t
@@ -485,52 +500,199 @@ STATUS_ERROR = 6
 YICES_CONSTRUCTOR_ERROR = -1
 YICES_BOOL_CONSTANT = 0
 YICES_ARITH_CONSTANT = 1
-YICES_BV_CONSTANT = 2
-YICES_SCALAR_CONSTANT = 3
-YICES_VARIABLE = 4
-YICES_UNINTERPRETED_TERM = 5
-YICES_ITE_TERM = 6
-YICES_APP_TERM = 7
-YICES_UPDATE_TERM = 8
-YICES_TUPLE_TERM = 9
-YICES_EQ_TERM = 10
-YICES_DISTINCT_TERM = 11
-YICES_FORALL_TERM = 12
-YICES_LAMBDA_TERM = 13
-YICES_NOT_TERM = 14
-YICES_OR_TERM = 15
-YICES_XOR_TERM = 16
-YICES_BV_ARRAY = 17
-YICES_BV_DIV = 18
-YICES_BV_REM = 19
-YICES_BV_SDIV = 20
-YICES_BV_SREM = 21
-YICES_BV_SMOD = 22
-YICES_BV_SHL = 23
-YICES_BV_LSHR = 24
-YICES_BV_ASHR = 25
-YICES_BV_GE_ATOM = 26
-YICES_BV_SGE_ATOM = 27
-YICES_ARITH_GE_ATOM = 28
-YICES_ARITH_ROOT_ATOM = 29
-YICES_ABS = 30
-YICES_CEIL = 31
-YICES_FLOOR = 32
-YICES_RDIV = 33
-YICES_IDIV = 34
-YICES_IMOD = 35
-YICES_IS_INT_ATOM = 36
-YICES_DIVIDES_ATOM = 37
-YICES_SELECT_TERM = 38
-YICES_BIT_TERM = 39
-YICES_BV_SUM = 40
-YICES_ARITH_SUM = 41
-YICES_POWER_PRODUCT = 42
+YICES_FF_CONSTANT = 2
+YICES_ARITH_FF_CONSTANT = YICES_FF_CONSTANT  # compatibility alias, as in yices_types.h
+YICES_BV_CONSTANT = 3
+YICES_SCALAR_CONSTANT = 4
+YICES_VARIABLE = 5
+YICES_UNINTERPRETED_TERM = 6
+YICES_ITE_TERM = 7
+YICES_APP_TERM = 8
+YICES_UPDATE_TERM = 9
+YICES_TUPLE_TERM = 10
+YICES_EQ_TERM = 11
+YICES_DISTINCT_TERM = 12
+YICES_FORALL_TERM = 13
+YICES_LAMBDA_TERM = 14
+YICES_NOT_TERM = 15
+YICES_OR_TERM = 16
+YICES_XOR_TERM = 17
+YICES_BV_ARRAY = 18
+YICES_BV_DIV = 19
+YICES_BV_REM = 20
+YICES_BV_SDIV = 21
+YICES_BV_SREM = 22
+YICES_BV_SMOD = 23
+YICES_BV_SHL = 24
+YICES_BV_LSHR = 25
+YICES_BV_ASHR = 26
+YICES_BV_GE_ATOM = 27
+YICES_BV_SGE_ATOM = 28
+YICES_ARITH_GE_ATOM = 29
+YICES_ARITH_ROOT_ATOM = 30
+YICES_ABS = 31
+YICES_CEIL = 32
+YICES_FLOOR = 33
+YICES_RDIV = 34
+YICES_IDIV = 35
+YICES_IMOD = 36
+YICES_IS_INT_ATOM = 37
+YICES_DIVIDES_ATOM = 38
+YICES_SELECT_TERM = 39
+YICES_BIT_TERM = 40
+YICES_BV_SUM = 41
+YICES_ARITH_SUM = 42
+YICES_FF_SUM = 43
+YICES_ARITH_FF_SUM = YICES_FF_SUM  # compatibility alias, as in yices_types.h
+YICES_POWER_PRODUCT = 44
 
 #yices_gen_mode_t
 YICES_GEN_DEFAULT = 0
 YICES_GEN_BY_SUBST = 1
 YICES_GEN_BY_PROJ = 2
+YICES_GEN_BY_PROJ_WIDE = 3  # new in 2.8.0
+
+#error_code_t: the values returned by yices_error_code(), as in yices_types.h
+YICES_NO_ERROR = 0
+
+# term and type construction errors
+INVALID_TYPE = 1
+INVALID_TERM = 2
+INVALID_CONSTANT_INDEX = 3
+INVALID_VAR_INDEX = 4
+INVALID_TUPLE_INDEX = 5
+INVALID_RATIONAL_FORMAT = 6
+INVALID_FLOAT_FORMAT = 7
+INVALID_BVBIN_FORMAT = 8
+INVALID_BVHEX_FORMAT = 9
+INVALID_BITSHIFT = 10
+INVALID_BVEXTRACT = 11
+INVALID_BITEXTRACT = 12
+TOO_MANY_ARGUMENTS = 13
+TOO_MANY_VARS = 14
+MAX_BVSIZE_EXCEEDED = 15
+DEGREE_OVERFLOW = 16
+DIVISION_BY_ZERO = 17
+POS_INT_REQUIRED = 18
+NONNEG_INT_REQUIRED = 19
+SCALAR_OR_UTYPE_REQUIRED = 20
+FUNCTION_REQUIRED = 21
+TUPLE_REQUIRED = 22
+VARIABLE_REQUIRED = 23
+ARITHTERM_REQUIRED = 24
+BITVECTOR_REQUIRED = 25
+SCALAR_TERM_REQUIRED = 26
+WRONG_NUMBER_OF_ARGUMENTS = 27
+TYPE_MISMATCH = 28
+INCOMPATIBLE_TYPES = 29
+DUPLICATE_VARIABLE = 30
+INCOMPATIBLE_BVSIZES = 31
+EMPTY_BITVECTOR = 32
+ARITHCONSTANT_REQUIRED = 33
+INVALID_MACRO = 34
+TOO_MANY_MACRO_PARAMS = 35
+TYPE_VAR_REQUIRED = 36
+DUPLICATE_TYPE_VAR = 37
+BVTYPE_REQUIRED = 38
+BAD_TERM_DECREF = 39
+BAD_TYPE_DECREF = 40
+INVALID_TYPE_OP = 41
+INVALID_TERM_OP = 42
+INVALID_FFSIZE = 43
+INCOMPATIBLE_FFSIZES = 44
+FFTYPE_REQUIRED = 45   # N.B. not in the 2.8.0 release (a development version of libyices reports it)
+
+# parser errors
+INVALID_TOKEN = 100
+SYNTAX_ERROR = 101
+UNDEFINED_TYPE_NAME = 102
+UNDEFINED_TERM_NAME = 103
+REDEFINED_TYPE_NAME = 104
+REDEFINED_TERM_NAME = 105
+DUPLICATE_NAME_IN_SCALAR = 106
+DUPLICATE_VAR_NAME = 107
+INTEGER_OVERFLOW = 108
+INTEGER_REQUIRED = 109
+RATIONAL_REQUIRED = 110
+SYMBOL_REQUIRED = 111
+TYPE_REQUIRED = 112
+NON_CONSTANT_DIVISOR = 113
+NEGATIVE_BVSIZE = 114
+INVALID_BVCONSTANT = 115
+TYPE_MISMATCH_IN_DEF = 116
+ARITH_ERROR = 117
+BVARITH_ERROR = 118
+INVALID_FFCONSTANT = 119
+
+# assertion and context errors
+CTX_FREE_VAR_IN_FORMULA = 300
+CTX_LOGIC_NOT_SUPPORTED = 301
+CTX_UF_NOT_SUPPORTED = 302
+CTX_ARITH_NOT_SUPPORTED = 303
+CTX_BV_NOT_SUPPORTED = 304
+CTX_ARRAYS_NOT_SUPPORTED = 305
+CTX_QUANTIFIERS_NOT_SUPPORTED = 306
+CTX_LAMBDAS_NOT_SUPPORTED = 307
+CTX_NONLINEAR_ARITH_NOT_SUPPORTED = 308
+CTX_FORMULA_NOT_IDL = 309
+CTX_FORMULA_NOT_RDL = 310
+CTX_TOO_MANY_ARITH_VARS = 311
+CTX_TOO_MANY_ARITH_ATOMS = 312
+CTX_TOO_MANY_BV_VARS = 313
+CTX_TOO_MANY_BV_ATOMS = 314
+CTX_ARITH_SOLVER_EXCEPTION = 315
+CTX_BV_SOLVER_EXCEPTION = 316
+CTX_ARRAY_SOLVER_EXCEPTION = 317
+CTX_SCALAR_NOT_SUPPORTED = 318
+CTX_TUPLE_NOT_SUPPORTED = 319
+CTX_UTYPE_NOT_SUPPORTED = 320
+CTX_HIGH_ORDER_FUN_NOT_SUPPORTED = 321
+CTX_INVALID_OPERATION = 400
+CTX_OPERATION_NOT_SUPPORTED = 401
+CTX_UNKNOWN_DELEGATE = 420
+CTX_DELEGATE_NOT_AVAILABLE = 421
+CTX_EF_ASSERTIONS_CONTAIN_UF = 440
+CTX_EF_NOT_EXISTS_FORALL = 441
+CTX_EF_HIGH_ORDER_VARS = 442
+CTX_EF_INTERNAL_ERROR = 443
+CTX_INVALID_CONFIG = 500
+CTX_UNKNOWN_PARAMETER = 501
+CTX_INVALID_PARAMETER_VALUE = 502
+CTX_UNKNOWN_LOGIC = 503
+
+# model and evaluation errors
+EVAL_UNKNOWN_TERM = 600
+EVAL_FREEVAR_IN_TERM = 601
+EVAL_QUANTIFIER = 602
+EVAL_LAMBDA = 603
+EVAL_OVERFLOW = 604
+EVAL_FAILED = 605
+EVAL_CONVERSION_FAILED = 606
+EVAL_NO_IMPLICANT = 607
+EVAL_NOT_SUPPORTED = 608
+MDL_UNINT_REQUIRED = 700
+MDL_CONSTANT_REQUIRED = 701
+MDL_DUPLICATE_VAR = 702
+MDL_FTYPE_NOT_ALLOWED = 703
+MDL_CONSTRUCTION_FAILED = 704
+MDL_NONNEG_INT_REQUIRED = 705
+YVAL_INVALID_OP = 800
+YVAL_OVERFLOW = 801
+YVAL_NOT_SUPPORTED = 802
+MDL_GEN_TYPE_NOT_SUPPORTED = 900
+MDL_GEN_NONLINEAR = 901
+MDL_GEN_FAILED = 902
+MDL_GEN_UNSUPPORTED_TERM = 903
+
+# MCSAT errors
+MCSAT_ERROR_UNSUPPORTED_THEORY = 1000
+MCSAT_ERROR_ASSUMPTION_TERM_NOT_SUPPORTED = 1001
+MCSAT_ERROR_ASSUMPTION_TYPE_NOT_SUPPORTED = 1002
+MCSAT_ERROR_MODEL_CHECK_FAILED = 1003   # N.B. not in the 2.8.0 release (a development version of libyices reports it)
+
+# output and internal errors
+OUTPUT_ERROR = 9000
+INTERNAL_EXCEPTION = 9999
 
 # From yices.h
 
@@ -2158,7 +2320,7 @@ def yices_bvconst_int64(n, x):
 
 # term_t yices_bvconst_mpz(uint32_t n, const mpz_t x)
 libyices.yices_bvconst_mpz.restype = term_t
-libyices.yices_bvconst_mpz.argtypes = [c_uint32, mpz_t]
+libyices.yices_bvconst_mpz.argtypes = [c_uint32, POINTER(mpz_t)]
 @catch_error(-1)
 def yices_bvconst_mpz(n, x):
     """Conversion of an integer to a bitvector constant, returns NULL_TERM (-1) if there's an error.
@@ -4860,7 +5022,7 @@ def yices_model_set_rational64(model, var, num, den):
 # new in 2.6.4
 # int32_t yices_model_set_mpz(model_t *model, term_t var, mpz_t val);
 libyices.yices_model_set_mpz.restype = c_int32
-libyices.yices_model_set_mpz.argtypes = [model_t, term_t, mpz_t]
+libyices.yices_model_set_mpz.argtypes = [model_t, term_t, POINTER(mpz_t)]
 def yices_model_set_mpz(model, var, val):
     """Assign a value to an Integer uninterpreted term.
     """
@@ -4870,7 +5032,7 @@ def yices_model_set_mpz(model, var, val):
 # new in 2.6.4
 # int32_t yices_model_set_mpq(model_t *model, term_t var, mpq_t val);
 libyices.yices_model_set_mpq.restype = c_int32
-libyices.yices_model_set_mpq.argtypes = [model_t, term_t, mpq_t]
+libyices.yices_model_set_mpq.argtypes = [model_t, term_t, POINTER(mpq_t)]
 def yices_model_set_mpq(model, var, val):
     """Assign a value to an Real uninterpreted term.
     """
@@ -4930,7 +5092,7 @@ def yices_model_set_bv_uint64(model, var, val):
 # new in 2.6.4
 # int32_t yices_model_set_bv_mpz(model_t *model, term_t var, mpz_t val);
 libyices.yices_model_set_bv_mpz.restype = c_int32
-libyices.yices_model_set_bv_mpz.argtypes = [model_t, term_t, mpz_t]
+libyices.yices_model_set_bv_mpz.argtypes = [model_t, term_t, POINTER(mpz_t)]
 def yices_model_set_bv_mpz(model, var, val):
     """Assign an integer value to a bitvector uninterpreted term.
     """
@@ -5657,10 +5819,549 @@ def yices_model_to_string(mdl, width, height, offset):
     return mdlstr
 
 
+#####################################################################
+#  API ADDED IN YICES 2.7.0 AND 2.8.0                               #
+#                                                                   #
+#  N.B. the variants that take a FILE* (yices_print_error,          #
+#  yices_print_model, yices_pp_term, yices_pp_type, yices_pp_model, #
+#  ...) are not bound: use the corresponding _fd variants.          #
+#####################################################################
+
+#
+# TYPE MACROS AND CONSTRUCTORS
+#
+
+# type_t yices_type_variable(uint32_t id)
+libyices.yices_type_variable.restype = type_t
+libyices.yices_type_variable.argtypes = [c_uint32]
+@catch_error(-1)
+def yices_type_variable(idx):
+    """Creates the type variable with the given index idx."""
+    return libyices.yices_type_variable(idx)
+
+# int32_t yices_type_constructor(const char *name, uint32_t n)
+libyices.yices_type_constructor.restype = c_int32
+libyices.yices_type_constructor.argtypes = [c_char_p, c_uint32]
+@catch_error(-1)
+def yices_type_constructor(name, n):
+    """Creates a type constructor of arity n (n >= 1), returns the macro id, or -1 if there is an error."""
+    return libyices.yices_type_constructor(str2bytes(name), n)
+
+# int32_t yices_type_macro(const char *name, uint32_t n, type_t *vars, type_t body)
+libyices.yices_type_macro.restype = c_int32
+libyices.yices_type_macro.argtypes = [c_char_p, c_uint32, POINTER(type_t), type_t]
+@catch_error(-1)
+def yices_type_macro(name, n, tvars, body):
+    """Creates a type macro, returns the macro id, or -1 if there is an error.
+
+    - name = the name of the macro
+    - n = arity (n >= 1)
+    - tvars = array of n distinct type variables (cf. yices_type_variable)
+    - body = a type
+    """
+    return libyices.yices_type_macro(str2bytes(name), n, tvars, body)
+
+# type_t yices_instance_type(int32_t cid, uint32_t n, type_t tau[])
+libyices.yices_instance_type.restype = type_t
+libyices.yices_instance_type.argtypes = [c_int32, c_uint32, POINTER(type_t)]
+@catch_error(-1)
+def yices_instance_type(cid, n, tau):
+    """Instantiates the macro or constructor cid with the n types in tau, returns NULL_TYPE (-1) if there is an error."""
+    return libyices.yices_instance_type(cid, n, tau)
+
+# int32_t yices_get_macro_by_name(const char *name)
+libyices.yices_get_macro_by_name.restype = c_int32
+libyices.yices_get_macro_by_name.argtypes = [c_char_p]
+@catch_error(-1)
+def yices_get_macro_by_name(name):
+    """Returns the id of the macro or constructor with the given name, or -1 if there is none."""
+    return libyices.yices_get_macro_by_name(str2bytes(name))
+
+# void yices_remove_type_macro_name(const char *name)
+libyices.yices_remove_type_macro_name.restype = None
+libyices.yices_remove_type_macro_name.argtypes = [c_char_p]
+@catch_error(-1)
+def yices_remove_type_macro_name(name):
+    """Removes the mapping of name to a macro id (no change if there is no such mapping)."""
+    libyices.yices_remove_type_macro_name(str2bytes(name))
+
+# void yices_delete_type_macro(int32_t id)
+libyices.yices_delete_type_macro.restype = None
+libyices.yices_delete_type_macro.argtypes = [c_int32]
+@catch_error(-1)
+def yices_delete_type_macro(idx):
+    """Deletes the macro or constructor with the given id (an INVALID_MACRO error is reported if idx is not valid)."""
+    libyices.yices_delete_type_macro(idx)
+
+
+#
+# FINITE FIELDS
+#
+# The mpz_t arguments are created with yices_new_mpz (see the GMP section below).
+#
+
+# int32_t yices_type_is_ff(type_t tau)
+# N.B. yices_type_is_ff and yices_ff_type_order are not in the 2.8.0 release of the library
+# (they were added afterwards): they are bound only if the library has them, so that importing
+# this module still works with a 2.8.0 library.
+if hasattr(libyices, 'yices_type_is_ff'):
+    libyices.yices_type_is_ff.restype = c_int32
+    libyices.yices_type_is_ff.argtypes = [type_t]
+    @catch_error(-1)
+    def yices_type_is_ff(tau):
+        """Tests if tau is a finite-field type, returns 1 if it is, 0 otherwise."""
+        return libyices.yices_type_is_ff(tau)
+else:
+    def yices_type_is_ff(tau):  # pylint: disable=unused-argument
+        """Not available: this version of the library does not have yices_type_is_ff."""
+        raise YicesAPIException('yices_type_is_ff is not available in this version of the Yices library')
+
+# type_t yices_ff_type(mpz_t order)
+libyices.yices_ff_type.restype = type_t
+libyices.yices_ff_type.argtypes = [POINTER(mpz_t)]
+@catch_error(-1)
+def yices_ff_type(order):
+    """Returns the finite-field type of the given order (a prime, as an mpz_t), or NULL_TYPE (-1) if there is an error."""
+    return libyices.yices_ff_type(order)
+
+# int32_t yices_ff_type_order(type_t tau, mpz_t order)
+# (not in the 2.8.0 release of the library: see yices_type_is_ff)
+if hasattr(libyices, 'yices_ff_type_order'):
+    libyices.yices_ff_type_order.restype = c_int32
+    libyices.yices_ff_type_order.argtypes = [type_t, POINTER(mpz_t)]
+    @catch_error(-1)
+    def yices_ff_type_order(tau, order):
+        """Stores the order of the finite-field type tau in order (an mpz_t), returns 0 if successful, -1 otherwise."""
+        return libyices.yices_ff_type_order(tau, order)
+else:
+    def yices_ff_type_order(tau, order):  # pylint: disable=unused-argument
+        """Not available: this version of the library does not have yices_ff_type_order."""
+        raise YicesAPIException('yices_ff_type_order is not available in this version of the Yices library')
+
+# term_t yices_ff_const(const mpz_t val, const mpz_t mod)
+libyices.yices_ff_const.restype = term_t
+libyices.yices_ff_const.argtypes = [POINTER(mpz_t), POINTER(mpz_t)]
+@catch_error(-1)
+def yices_ff_const(val, mod):
+    """Returns the finite-field constant val modulo mod (a prime), both mpz_t, or NULL_TERM (-1) if there is an error."""
+    return libyices.yices_ff_const(val, mod)
+
+# int32_t yices_ff_const_value(term_t t, mpz_t z)
+libyices.yices_ff_const_value.restype = c_int32
+libyices.yices_ff_const_value.argtypes = [term_t, POINTER(mpz_t)]
+@catch_error(-1)
+def yices_ff_const_value(t, z):
+    """Stores the value of the finite-field constant t in z (an mpz_t), returns 0 if successful, -1 otherwise."""
+    return libyices.yices_ff_const_value(t, z)
+
+# int32_t yices_ffsum_component(term_t t, int32_t i, mpz_t coeff, term_t *term)
+libyices.yices_ffsum_component.restype = c_int32
+libyices.yices_ffsum_component.argtypes = [term_t, c_int32, POINTER(mpz_t), POINTER(term_t)]
+@catch_error(-1)
+def yices_ffsum_component(t, i, coeff, term):
+    """Stores the i-th component of the finite-field sum t: its coefficient in coeff (an mpz_t) and its term in term, returns 0 if successful, -1 otherwise."""
+    return libyices.yices_ffsum_component(t, i, coeff, term)
+
+# term_t yices_ff_add(term_t t1, term_t t2)
+libyices.yices_ff_add.restype = term_t
+libyices.yices_ff_add.argtypes = [term_t, term_t]
+@catch_error(-1)
+def yices_ff_add(t1, t2):
+    """Finite-field addition t1 + t2, returns NULL_TERM (-1) if there is an error."""
+    return libyices.yices_ff_add(t1, t2)
+
+# term_t yices_ff_sub(term_t t1, term_t t2)
+libyices.yices_ff_sub.restype = term_t
+libyices.yices_ff_sub.argtypes = [term_t, term_t]
+@catch_error(-1)
+def yices_ff_sub(t1, t2):
+    """Finite-field subtraction t1 - t2, returns NULL_TERM (-1) if there is an error."""
+    return libyices.yices_ff_sub(t1, t2)
+
+# term_t yices_ff_neg(term_t t)
+libyices.yices_ff_neg.restype = term_t
+libyices.yices_ff_neg.argtypes = [term_t]
+@catch_error(-1)
+def yices_ff_neg(t):
+    """Finite-field negation -t, returns NULL_TERM (-1) if there is an error."""
+    return libyices.yices_ff_neg(t)
+
+# term_t yices_ff_mul(term_t t1, term_t t2)
+libyices.yices_ff_mul.restype = term_t
+libyices.yices_ff_mul.argtypes = [term_t, term_t]
+@catch_error(-1)
+def yices_ff_mul(t1, t2):
+    """Finite-field multiplication t1 * t2, returns NULL_TERM (-1) if there is an error."""
+    return libyices.yices_ff_mul(t1, t2)
+
+# term_t yices_ff_square(term_t t)
+libyices.yices_ff_square.restype = term_t
+libyices.yices_ff_square.argtypes = [term_t]
+@catch_error(-1)
+def yices_ff_square(t):
+    """Finite-field square t * t, returns NULL_TERM (-1) if there is an error."""
+    return libyices.yices_ff_square(t)
+
+# term_t yices_ff_power(term_t t, uint32_t d)
+libyices.yices_ff_power.restype = term_t
+libyices.yices_ff_power.argtypes = [term_t, c_uint32]
+@catch_error(-1)
+def yices_ff_power(t, d):
+    """Finite-field power t^d, returns NULL_TERM (-1) if there is an error."""
+    return libyices.yices_ff_power(t, d)
+
+# term_t yices_ff_sum(uint32_t n, const term_t t[])
+libyices.yices_ff_sum.restype = term_t
+libyices.yices_ff_sum.argtypes = [c_uint32, POINTER(term_t)]
+@catch_error(-1)
+def yices_ff_sum(n, t):
+    """Finite-field sum of the n terms in t, returns NULL_TERM (-1) if there is an error."""
+    return libyices.yices_ff_sum(n, t)
+
+# term_t yices_ff_product(uint32_t n, const term_t t[])
+libyices.yices_ff_product.restype = term_t
+libyices.yices_ff_product.argtypes = [c_uint32, POINTER(term_t)]
+@catch_error(-1)
+def yices_ff_product(n, t):
+    """Finite-field product of the n terms in t, returns NULL_TERM (-1) if there is an error."""
+    return libyices.yices_ff_product(n, t)
+
+# term_t yices_ff_eq_atom(term_t t1, term_t t2)
+libyices.yices_ff_eq_atom.restype = term_t
+libyices.yices_ff_eq_atom.argtypes = [term_t, term_t]
+@catch_error(-1)
+def yices_ff_eq_atom(t1, t2):
+    """Finite-field equality atom t1 == t2, returns NULL_TERM (-1) if there is an error."""
+    return libyices.yices_ff_eq_atom(t1, t2)
+
+# term_t yices_ff_neq_atom(term_t t1, term_t t2)
+libyices.yices_ff_neq_atom.restype = term_t
+libyices.yices_ff_neq_atom.argtypes = [term_t, term_t]
+@catch_error(-1)
+def yices_ff_neq_atom(t1, t2):
+    """Finite-field disequality atom t1 != t2, returns NULL_TERM (-1) if there is an error."""
+    return libyices.yices_ff_neq_atom(t1, t2)
+
+# term_t yices_ff_eq0_atom(term_t t)
+libyices.yices_ff_eq0_atom.restype = term_t
+libyices.yices_ff_eq0_atom.argtypes = [term_t]
+@catch_error(-1)
+def yices_ff_eq0_atom(t):
+    """Finite-field atom t == 0, returns NULL_TERM (-1) if there is an error."""
+    return libyices.yices_ff_eq0_atom(t)
+
+# term_t yices_ff_neq0_atom(term_t t)
+libyices.yices_ff_neq0_atom.restype = term_t
+libyices.yices_ff_neq0_atom.argtypes = [term_t]
+@catch_error(-1)
+def yices_ff_neq0_atom(t):
+    """Finite-field atom t != 0, returns NULL_TERM (-1) if there is an error."""
+    return libyices.yices_ff_neq0_atom(t)
+
+# int32_t yices_get_ff_value(model_t *mdl, term_t t, mpz_t val, mpz_t mod)
+libyices.yices_get_ff_value.restype = c_int32
+libyices.yices_get_ff_value.argtypes = [model_t, term_t, POINTER(mpz_t), POINTER(mpz_t)]
+@catch_error(-1)
+def yices_get_ff_value(mdl, t, val, mod):
+    """Stores the value of the finite-field term t in val and the field's order in mod (both mpz_t), returns 0 if successful, -1 otherwise."""
+    assert mdl is not None
+    return libyices.yices_get_ff_value(mdl, t, val, mod)
+
+# int32_t yices_val_get_ff(model_t *mdl, const yval_t *v, mpz_t val, mpz_t mod)
+libyices.yices_val_get_ff.restype = c_int32
+libyices.yices_val_get_ff.argtypes = [model_t, POINTER(yval_t), POINTER(mpz_t), POINTER(mpz_t)]
+@catch_error(-1)
+def yices_val_get_ff(mdl, v, val, mod):
+    """Gets the finite-field value in the node descriptor v (tag YVAL_FINITEFIELD) and places it in val and the field's order in mod (both mpz_t), returns 0 if successful, -1 otherwise."""
+    assert mdl is not None
+    return libyices.yices_val_get_ff(mdl, v, val, mod)
+
+# int32_t yices_model_set_ff_mpz(model_t *model, term_t var, mpz_t val)
+libyices.yices_model_set_ff_mpz.restype = c_int32
+libyices.yices_model_set_ff_mpz.argtypes = [model_t, term_t, POINTER(mpz_t)]
+@catch_error(-1)
+def yices_model_set_ff_mpz(model, var, val):
+    """Assigns the value val (an mpz_t) to the finite-field uninterpreted term var, returns 0 if successful, -1 otherwise."""
+    assert model is not None
+    return libyices.yices_model_set_ff_mpz(model, var, val)
+
+
+#
+# MODEL CONSTRUCTION AND TRANSFORMATION
+#
+
+# model_t *yices_model_clone(model_t *src)
+libyices.yices_model_clone.restype = model_t
+libyices.yices_model_clone.argtypes = [model_t]
+@catch_error(-1)
+def yices_model_clone(src):
+    """Builds a clone of the model src (new in 2.8.0).
+
+    The clone must be deleted with yices_free_model when no longer used.
+    """
+    assert src is not None
+    return libyices.yices_model_clone(src)
+
+# model_t *yices_model_project(model_t *src, uint32_t n, const term_t domain[])
+libyices.yices_model_project.restype = model_t
+libyices.yices_model_project.argtypes = [model_t, c_uint32, POINTER(term_t)]
+@catch_error(-1)
+def yices_model_project(src, n, domain):
+    """Projects the model src onto the n uninterpreted terms in domain (new in 2.8.0).
+
+    The result must be deleted with yices_free_model when no longer used.
+    """
+    assert src is not None
+    return libyices.yices_model_project(src, n, domain)
+
+# int32_t yices_model_set_scalar(model_t *model, term_t var, int32_t val)
+libyices.yices_model_set_scalar.restype = c_int32
+libyices.yices_model_set_scalar.argtypes = [model_t, term_t, c_int32]
+@catch_error(-1)
+def yices_model_set_scalar(model, var, val):
+    """Assigns the scalar constant index val to the uninterpreted term var of scalar or uninterpreted type, returns 0 if successful, -1 otherwise."""
+    assert model is not None
+    return libyices.yices_model_set_scalar(model, var, val)
+
+# int32_t yices_model_set_double(model_t *model, term_t var, double val)
+libyices.yices_model_set_double.restype = c_int32
+libyices.yices_model_set_double.argtypes = [model_t, term_t, c_double]
+@catch_error(-1)
+def yices_model_set_double(model, var, val):
+    """Assigns a double value to the real uninterpreted term var, returns 0 if successful, -1 otherwise."""
+    assert model is not None
+    return libyices.yices_model_set_double(model, var, val)
+
+# int32_t yices_model_set_float(model_t *model, term_t var, float val)
+libyices.yices_model_set_float.restype = c_int32
+libyices.yices_model_set_float.argtypes = [model_t, term_t, c_float]
+@catch_error(-1)
+def yices_model_set_float(model, var, val):
+    """Assigns a float value to the real uninterpreted term var, returns 0 if successful, -1 otherwise."""
+    assert model is not None
+    return libyices.yices_model_set_float(model, var, val)
+
+# int32_t yices_model_set_term(model_t *model, term_t var, term_t value)
+libyices.yices_model_set_term.restype = c_int32
+libyices.yices_model_set_term.argtypes = [model_t, term_t, term_t]
+@catch_error(-1)
+def yices_model_set_term(model, var, value):
+    """Assigns the constant term value to the uninterpreted term var, returns 0 if successful, -1 otherwise.
+
+    - value must be a constant of primitive or tuple type, and a subtype of var's type
+    - var must not already have a value in the model
+    """
+    assert model is not None
+    return libyices.yices_model_set_term(model, var, value)
+
+# int32_t yices_model_set_yval(model_t *model, term_t var, const yval_t *yval)
+libyices.yices_model_set_yval.restype = c_int32
+libyices.yices_model_set_yval.argtypes = [model_t, term_t, POINTER(yval_t)]
+@catch_error(-1)
+def yices_model_set_yval(model, var, yval):
+    """Assigns the value described by the node descriptor yval to the uninterpreted term var, returns 0 if successful, -1 otherwise.
+
+    The descriptor must come from the same model.
+    """
+    assert model is not None
+    return libyices.yices_model_set_yval(model, var, yval)
+
+# int32_t yices_model_export_value(model_t *src, model_t *dst, const yval_t *src_val, yval_t *dst_val)
+libyices.yices_model_export_value.restype = c_int32
+libyices.yices_model_export_value.argtypes = [model_t, model_t, POINTER(yval_t), POINTER(yval_t)]
+@catch_error(-1)
+def yices_model_export_value(src, dst, src_val, dst_val):
+    """Exports the value src_val of the model src into the model dst; dst_val receives the new node descriptor (new in 2.8.0).
+
+    Returns 0 if successful, -1 otherwise. This does not bind any term in dst.
+    """
+    assert src is not None
+    assert dst is not None
+    return libyices.yices_model_export_value(src, dst, src_val, dst_val)
+
+# int32_t yices_model_get_zero_rdiv_function(model_t *mdl, yval_t *fun)
+libyices.yices_model_get_zero_rdiv_function.restype = c_int32
+libyices.yices_model_get_zero_rdiv_function.argtypes = [model_t, POINTER(yval_t)]
+@catch_error(-1)
+def yices_model_get_zero_rdiv_function(mdl, fun):
+    """Gets the model's interpretation of division by zero for real division as a function value (new in 2.8.0), returns 0 if successful, -1 otherwise."""
+    assert mdl is not None
+    return libyices.yices_model_get_zero_rdiv_function(mdl, fun)
+
+# int32_t yices_model_get_zero_idiv_function(model_t *mdl, yval_t *fun)
+libyices.yices_model_get_zero_idiv_function.restype = c_int32
+libyices.yices_model_get_zero_idiv_function.argtypes = [model_t, POINTER(yval_t)]
+@catch_error(-1)
+def yices_model_get_zero_idiv_function(mdl, fun):
+    """Gets the model's interpretation of division by zero for integer division as a function value (new in 2.8.0), returns 0 if successful, -1 otherwise."""
+    assert mdl is not None
+    return libyices.yices_model_get_zero_idiv_function(mdl, fun)
+
+# int32_t yices_model_get_zero_mod_function(model_t *mdl, yval_t *fun)
+libyices.yices_model_get_zero_mod_function.restype = c_int32
+libyices.yices_model_get_zero_mod_function.argtypes = [model_t, POINTER(yval_t)]
+@catch_error(-1)
+def yices_model_get_zero_mod_function(mdl, fun):
+    """Gets the model's interpretation of modulo by zero as a function value (new in 2.8.0), returns 0 if successful, -1 otherwise."""
+    assert mdl is not None
+    return libyices.yices_model_get_zero_mod_function(mdl, fun)
+
+# int32_t yices_model_set_zero_rdiv_function(model_t *mdl, const yval_t *fun)
+libyices.yices_model_set_zero_rdiv_function.restype = c_int32
+libyices.yices_model_set_zero_rdiv_function.argtypes = [model_t, POINTER(yval_t)]
+@catch_error(-1)
+def yices_model_set_zero_rdiv_function(mdl, fun):
+    """Sets the model's interpretation of division by zero for real division (new in 2.8.0).
+
+    fun must be a function value of type [real -> real] from the same model,
+    and the interpretation must not already be set. Returns 0 if successful, -1 otherwise.
+    """
+    assert mdl is not None
+    return libyices.yices_model_set_zero_rdiv_function(mdl, fun)
+
+# int32_t yices_model_set_zero_idiv_function(model_t *mdl, const yval_t *fun)
+libyices.yices_model_set_zero_idiv_function.restype = c_int32
+libyices.yices_model_set_zero_idiv_function.argtypes = [model_t, POINTER(yval_t)]
+@catch_error(-1)
+def yices_model_set_zero_idiv_function(mdl, fun):
+    """Sets the model's interpretation of division by zero for integer division (new in 2.8.0).
+
+    fun must be a function value of type [int -> int] from the same model,
+    and the interpretation must not already be set. Returns 0 if successful, -1 otherwise.
+    """
+    assert mdl is not None
+    return libyices.yices_model_set_zero_idiv_function(mdl, fun)
+
+# int32_t yices_model_set_zero_mod_function(model_t *mdl, const yval_t *fun)
+libyices.yices_model_set_zero_mod_function.restype = c_int32
+libyices.yices_model_set_zero_mod_function.argtypes = [model_t, POINTER(yval_t)]
+@catch_error(-1)
+def yices_model_set_zero_mod_function(mdl, fun):
+    """Sets the model's interpretation of modulo by zero (new in 2.8.0).
+
+    fun must be a function value of type [int -> int] from the same model,
+    and the interpretation must not already be set. Returns 0 if successful, -1 otherwise.
+    """
+    assert mdl is not None
+    return libyices.yices_model_set_zero_mod_function(mdl, fun)
+
+# int32_t yices_model_make_tuple(model_t *model, uint32_t n, const yval_t elem[], yval_t *tuple)
+libyices.yices_model_make_tuple.restype = c_int32
+libyices.yices_model_make_tuple.argtypes = [model_t, c_uint32, POINTER(yval_t), POINTER(yval_t)]
+@catch_error(-1)
+def yices_model_make_tuple(model, n, elem, tup):
+    """Builds a tuple value from the n node descriptors in elem and stores its descriptor in tup (new in 2.8.0).
+
+    The descriptors must all come from the same model. Returns 0 if successful, -1 otherwise.
+    """
+    assert model is not None
+    return libyices.yices_model_make_tuple(model, n, elem, tup)
+
+# int32_t yices_model_set_tuple(model_t *model, term_t var, uint32_t n, const yval_t elem[])
+libyices.yices_model_set_tuple.restype = c_int32
+libyices.yices_model_set_tuple.argtypes = [model_t, term_t, c_uint32, POINTER(yval_t)]
+@catch_error(-1)
+def yices_model_set_tuple(model, var, n, elem):
+    """Assigns the tuple built from the n node descriptors in elem to the uninterpreted term var (new in 2.8.0), returns 0 if successful, -1 otherwise."""
+    assert model is not None
+    return libyices.yices_model_set_tuple(model, var, n, elem)
+
+# int32_t yices_model_make_mapping(model_t *model, uint32_t arity, const yval_t args[], const yval_t *value, yval_t *mapping)
+libyices.yices_model_make_mapping.restype = c_int32
+libyices.yices_model_make_mapping.argtypes = [model_t, c_uint32, POINTER(yval_t), POINTER(yval_t), POINTER(yval_t)]
+@catch_error(-1)
+def yices_model_make_mapping(model, arity, args, value, mapping):
+    """Builds the mapping [args[0] ... args[arity-1] -> value] and stores its descriptor in mapping (new in 2.8.0).
+
+    The descriptors must all come from the same model. Returns 0 if successful, -1 otherwise.
+    """
+    assert model is not None
+    return libyices.yices_model_make_mapping(model, arity, args, value, mapping)
+
+# int32_t yices_model_make_function(model_t *model, type_t fun_type, uint32_t n, const yval_t mappings[], const yval_t *def, yval_t *fun)
+libyices.yices_model_make_function.restype = c_int32
+libyices.yices_model_make_function.argtypes = [model_t, type_t, c_uint32, POINTER(yval_t), POINTER(yval_t), POINTER(yval_t)]
+@catch_error(-1)
+def yices_model_make_function(model, fun_type, n, mappings, default, fun):
+    """Builds a function value of type fun_type from n mapping descriptors and a default value (new in 2.8.0).
+
+    The descriptor of the result is stored in fun. The descriptors must all come
+    from the same model. Returns 0 if successful, -1 otherwise.
+    """
+    assert model is not None
+    return libyices.yices_model_make_function(model, fun_type, n, mappings, default, fun)
+
+# int32_t yices_model_set_function(model_t *model, term_t var, uint32_t n, const yval_t mappings[], const yval_t *def)
+libyices.yices_model_set_function.restype = c_int32
+libyices.yices_model_set_function.argtypes = [model_t, term_t, c_uint32, POINTER(yval_t), POINTER(yval_t)]
+@catch_error(-1)
+def yices_model_set_function(model, var, n, mappings, default):
+    """Assigns the function built from n mapping descriptors and a default value to the uninterpreted term var (new in 2.8.0).
+
+    The descriptors must all come from the same model. Returns 0 if successful, -1 otherwise.
+    """
+    assert model is not None
+    return libyices.yices_model_set_function(model, var, n, mappings, default)
+
+
+#
+# IMPLICANTS AND GENERALIZATION WITH A BUDGET (new in 2.8.0)
+#
+
+# int32_t yices_implicant_cubes_for_formula(model_t *mdl, term_t t, uint32_t max_cubes, term_vector_t *v)
+libyices.yices_implicant_cubes_for_formula.restype = c_int32
+libyices.yices_implicant_cubes_for_formula.argtypes = [model_t, term_t, c_uint32, POINTER(term_vector_t)]
+@catch_error(-1)
+def yices_implicant_cubes_for_formula(mdl, t, max_cubes, v):
+    """Enumerates several implicant cubes for t in mdl and stores them in v, returns the number of cubes (k >= 1), or -1 on error.
+
+    - max_cubes = maximal number of cubes (0 means no cap)
+    - the k cubes in v are separated by k-1 occurrences of NULL_TERM (-1)
+    """
+    assert mdl is not None
+    return libyices.yices_implicant_cubes_for_formula(mdl, t, max_cubes, v)
+
+# int32_t yices_implicant_cubes_for_formulas(model_t *mdl, uint32_t n, const term_t a[], uint32_t max_cubes, term_vector_t *v)
+libyices.yices_implicant_cubes_for_formulas.restype = c_int32
+libyices.yices_implicant_cubes_for_formulas.argtypes = [model_t, c_uint32, POINTER(term_t), c_uint32, POINTER(term_vector_t)]
+@catch_error(-1)
+def yices_implicant_cubes_for_formulas(mdl, n, a, max_cubes, v):
+    """Same as yices_implicant_cubes_for_formula for the conjunction of the n formulas in a."""
+    assert mdl is not None
+    return libyices.yices_implicant_cubes_for_formulas(mdl, n, a, max_cubes, v)
+
+# int32_t yices_generalize_model_with_budget(model_t *mdl, term_t t, uint32_t nelims, const term_t elim[], yices_gen_mode_t mode, uint32_t cube_budget, term_vector_t *v)
+libyices.yices_generalize_model_with_budget.restype = c_int32
+libyices.yices_generalize_model_with_budget.argtypes = [model_t, term_t, c_uint32, POINTER(term_t), yices_gen_mode_t, c_uint32, POINTER(term_vector_t)]
+@catch_error(-1)
+def yices_generalize_model_with_budget(mdl, t, nelims, elim, mode, cube_budget, v):
+    """Same as yices_generalize_model with an explicit cube_budget.
+
+    The budget only applies to mode YICES_GEN_BY_PROJ_WIDE (0 means no cap).
+    """
+    assert mdl is not None
+    return libyices.yices_generalize_model_with_budget(mdl, t, nelims, elim, mode, cube_budget, v)
+
+# int32_t yices_generalize_model_array_with_budget(model_t *mdl, uint32_t n, const term_t a[], uint32_t nelims, const term_t elim[], yices_gen_mode_t mode, uint32_t cube_budget, term_vector_t *v)
+libyices.yices_generalize_model_array_with_budget.restype = c_int32
+libyices.yices_generalize_model_array_with_budget.argtypes = [model_t, c_uint32, POINTER(term_t), c_uint32, POINTER(term_t), yices_gen_mode_t, c_uint32, POINTER(term_vector_t)]
+@catch_error(-1)
+def yices_generalize_model_array_with_budget(mdl, n, a, nelims, elim, mode, cube_budget, v):
+    """Same as yices_generalize_model_array with an explicit cube_budget.
+
+    The budget only applies to mode YICES_GEN_BY_PROJ_WIDE (0 means no cap).
+    """
+    assert mdl is not None
+    return libyices.yices_generalize_model_array_with_budget(mdl, n, a, nelims, elim, mode, cube_budget, v)
+
+
 #############################
 # Gnu  Multi Precision      #
 #############################
 
+
+# C long is 32 bits on Windows (LLP64) and 64 bits elsewhere: values outside its range go through strings
+_LONG_LIMIT = 2 ** (8 * sizeof(c_long) - 1)
 
 @catch_uninitialized()
 def yices_new_mpz(val=None):
@@ -5669,7 +6370,7 @@ def yices_new_mpz(val=None):
         return None
     new_mpz_ = mpz_t()
     libgmp.__gmpz_init(byref(new_mpz_))
-    if val:
+    if val is not None:
         yices_set_mpz(new_mpz_, val)
     return new_mpz_
 
@@ -5680,9 +6381,10 @@ def yices_new_mpq(num=None, den=None):
         return None
     new_mpq_ = mpq_t()
     libgmp.__gmpq_init(byref(new_mpq_))
-    if num:
+    if num is not None:
         if den is None:
-            raise TypeError('new_mpq: num and den must be given together')
+            # a numerator alone is a whole number (yices_new_mpq(0) is accepted by the older bindings)
+            den = '1' if isinstance(num, str) else 1
         yices_set_mpq(new_mpq_, num, den)
     return new_mpq_
 
@@ -5692,36 +6394,121 @@ def yices_set_mpz(vmpz, val):  # pylint: disable=inconsistent-return-statements
     """Sets the value of an existing mpz object."""
     if not hasGMP():
         return False
+    # N.B. ctypes would pass a python str as a wchar_t* (so gmp would only see its first character),
+    # and a python int as a 32 bit int; hence the explicit prototypes, and the str to bytes conversion.
+    set_str = libgmp.__gmpz_set_str
+    set_str.restype = c_int
+    set_str.argtypes = [POINTER(mpz_t), c_char_p, c_int]
+    set_si = libgmp.__gmpz_set_si
+    set_si.restype = None
+    set_si.argtypes = [POINTER(mpz_t), c_long]
     if isinstance(val, str):
-        ret = libgmp.__gmpz_set_str(byref(vmpz), val, 0)
+        ret = set_str(byref(vmpz), val.encode(), 0)
         if ret == -1:
             raise TypeError('set_mpz: val is an invalid integer string: '
                             'should be decimal or start with 0x (hex), 0b (binary), or 0 (octal)')
-    elif isinstance(val, int):
-        libgmp.__gmpz_set_si(byref(vmpz), val)
         return True
-    else:
-        raise TypeError('set_mpz: val should be a string or integer')
+    if isinstance(val, int):
+        if -_LONG_LIMIT <= val < _LONG_LIMIT:
+            set_si(byref(vmpz), val)
+        else:
+            set_str(byref(vmpz), format(val, 'x').encode(), 16)   # does not fit in a C long (base 16: see the note at get_str)
+        return True
+    raise TypeError('set_mpz: val should be a string or integer')
+
+@catch_uninitialized()
+def yices_get_mpz_int(vmpz):
+    """Returns the value of an existing mpz object as a Python integer (None if GMP is not available)."""
+    if not hasGMP():
+        return None
+    sizeinbase = libgmp.__gmpz_sizeinbase
+    sizeinbase.restype = c_size_t
+    sizeinbase.argtypes = [POINTER(mpz_t), c_int]
+    get_str = libgmp.__gmpz_get_str
+    get_str.restype = c_char_p
+    get_str.argtypes = [c_char_p, c_int, POINTER(mpz_t)]
+    # sizeinbase is exact or one too big; add room for the sign and the terminating NUL
+    # N.B. base 16: since Python 3.11, int() and str() refuse more than 4300 digits, except in a power of two base
+    buf = create_string_buffer(sizeinbase(byref(vmpz), 16) + 2)
+    get_str(buf, 16, byref(vmpz))
+    return int(buf.value, 16)
 
 @catch_uninitialized()
 def yices_set_mpq(vmpq, num, den):
     """Sets the value of an existing mpz object."""
     if not hasGMP():
         return False
+    # N.B. explicit prototypes: see yices_set_mpz
+    set_str = libgmp.__gmpq_set_str
+    set_str.restype = c_int
+    set_str.argtypes = [POINTER(mpq_t), c_char_p, c_int]
+    set_si = libgmp.__gmpq_set_si
+    set_si.restype = None
+    set_si.argtypes = [POINTER(mpq_t), c_long, c_ulong]
     if isinstance(num, str):
         if isinstance(den, str):
-            ret = libgmp.__gmpq_set_str(byref(vmpq), num +'/'+ den, 0)
+            ret = set_str(byref(vmpq), (num +'/'+ den).encode(), 0)
             if ret == -1:
                 raise TypeError('set_mpq: num or den is an invalid integer string: '
                                 'should be decimal or start with 0x (hex), 0b (binary), or 0 (octal)')
+            if vmpq._mp_den._mp_size == 0:   # pylint: disable=protected-access
+                # canonicalizing a zero denominator would divide by zero and kill the process
+                set_si(byref(vmpq), 0, 1)
+                raise ValueError('set_mpq: den must not be zero')
         else:
             raise TypeError('set_mpq: num and den should both be strings or integers')
     elif isinstance(num, int):
         if isinstance(den, int):
-            libgmp.__gmpq_set_si(byref(vmpq), num, den)
+            if den == 0:
+                raise ValueError('set_mpq: den must not be zero')
+            if den < 0:
+                # as for the strings, the sign of the denominator goes to the numerator
+                num, den = -num, -den
+            if -_LONG_LIMIT <= num < _LONG_LIMIT and den < 2 * _LONG_LIMIT:
+                set_si(byref(vmpq), num, den)
+            else:
+                set_str(byref(vmpq), '{0:x}/{1:x}'.format(num, den).encode(), 16)   # does not fit in a C long (base 16: see yices_get_mpz_int)
         else:
             raise TypeError('set_mpq: num and den should both be strings or integers')
     else:
         raise TypeError('set_mpq: num and den should both be strings or integers')
     libgmp.__gmpq_canonicalize(byref(vmpq))
     return True
+
+
+#
+# The library functions that take an mpz_t or an mpq_t.
+#
+# Without GMP, yices_new_mpz and yices_new_mpq return None. ctypes passes None
+# for a pointer argument as NULL, and the library then crashes (SIGSEGV) as soon as it reads
+# or writes the NULL object. None is never a valid argument of these functions, so it is
+# refused here with an exception. This must stay at the end of the module, after all the
+# argtypes/restype of these functions have been set.
+#
+_GMP_OBJECT_FUNCTIONS = (
+    'yices_mpz', 'yices_mpq', 'yices_poly_mpz', 'yices_poly_mpq', 'yices_bvconst_mpz',
+    'yices_rational_const_value', 'yices_sum_component',
+    'yices_model_set_mpz', 'yices_model_set_mpq', 'yices_model_set_bv_mpz',
+    'yices_get_mpz_value', 'yices_get_mpq_value', 'yices_val_get_mpz', 'yices_val_get_mpq',
+    'yices_ff_type', 'yices_ff_type_order', 'yices_ff_const', 'yices_ff_const_value',
+    'yices_ffsum_component', 'yices_get_ff_value', 'yices_val_get_ff', 'yices_model_set_ff_mpz',
+)
+
+def _refuse_none_arguments(name, function):
+    """Returns a function that raises YicesAPIException if one of its arguments is None, and calls function otherwise."""
+    def guarded(*args):
+        if any(arg is None for arg in args):
+            raise YicesAPIException(
+                '{0}: an argument is None. mpz and mpq objects are created by yices_new_mpz and '
+                'yices_new_mpq, which need the GMP library (GMP is {1})'.format(
+                    name, 'available' if hasGMP() else 'NOT available'))
+        return function(*args)
+    guarded.__name__ = name
+    guarded.argtypes = function.argtypes
+    guarded.restype = function.restype
+    return guarded
+
+for _gmp_function_name in _GMP_OBJECT_FUNCTIONS:
+    if hasattr(libyices, _gmp_function_name):  # yices_ff_type_order is not in a 2.8.0 library
+        setattr(libyices, _gmp_function_name,
+                _refuse_none_arguments(_gmp_function_name, getattr(libyices, _gmp_function_name)))

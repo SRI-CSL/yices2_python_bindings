@@ -1,5 +1,6 @@
 import unittest
 
+from yices.Constructors import Constructor
 from yices.Terms import Terms
 from yices.Types import Types
 from yices.Yices import Yices
@@ -261,9 +262,9 @@ class TestTerms(unittest.TestCase):
         self.assertEqual(Terms.is_product(ite1), 0)
         self.assertEqual(Terms.is_product(product1), 0)
         self.assertEqual(Terms.is_product(product2), 1)
-        self.assertEqual(Terms.constructor(true_), 0)
-        self.assertEqual(Terms.constructor(int1), 1)
-        self.assertEqual(Terms.constructor(bvconst32_1), 2)
+        self.assertEqual(Terms.constructor(true_), Constructor.BOOL_CONSTANT)
+        self.assertEqual(Terms.constructor(int1), Constructor.ARITH_CONSTANT)
+        self.assertEqual(Terms.constructor(bvconst32_1), Constructor.BV_CONSTANT)
         self.assertEqual(Terms.num_children(bvconst32_1), 0)
         self.assertEqual(Terms.num_children(select2), 1)
         self.assertEqual(Terms.num_children(tup1), 4)
