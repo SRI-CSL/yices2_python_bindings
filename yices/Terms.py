@@ -2,6 +2,7 @@
 import ctypes
 import yices_api as yapi
 
+from ._argcheck import check_int32, check_uint32
 from ._mpz import mpz_int, temp_mpz
 from .YicesException import YicesException
 from .Types import Types
@@ -470,8 +471,7 @@ class Terms:
     @staticmethod
     def ff_power(term, exponent):
         """Returns term raised to the power exponent, an int in [0, 2**32) (the library's limit)."""
-        if not 0 <= exponent < 2**32:
-            raise YicesException(msg='Terms.ff_power: the exponent must be in [0, 2**32), got {0!r}\n'.format(exponent))
+        check_uint32(exponent, 'Terms.ff_power: exponent')
         return Terms._checked(yapi.yices_ff_power(term, exponent), 'yices_ff_power')
 
     @staticmethod
@@ -521,6 +521,7 @@ class Terms:
 
         The coefficient is a Python int; the term is NULL_TERM for the constant component.
         """
+        check_int32(i, 'Terms.ffsum_component: i')
         component = ctypes.c_int32()
         with temp_mpz() as coeff:
             if yapi.yices_ffsum_component(term, i, coeff, component) == -1:

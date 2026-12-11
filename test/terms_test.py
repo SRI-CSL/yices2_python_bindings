@@ -338,6 +338,17 @@ class TestTerms(unittest.TestCase):
                 bad()
 
     @needs_gmp
+    def test_finite_field_component_index(self):
+        # the index is a C int32: 2**32 would silently select component 0
+        x = Terms.new_uninterpreted_term(Types.ff_type(7))
+        y = Terms.new_uninterpreted_term(Types.ff_type(7))
+        s = Terms.ff_add(Terms.ff_mul(Terms.ff_const(2, 7), x), y)
+        self.assertEqual(Terms.num_children(s), 2)
+        for bad in (-1, 2, 2**31, 2**32, 2**32 + 1):
+            with self.assertRaises(YicesException):
+                Terms.ffsum_component(s, bad)
+
+    @needs_gmp
     def test_finite_field_power_exponent(self):
         # the exponent is a C uint32: larger or negative values must not wrap around silently
         x = Terms.new_uninterpreted_term(Types.ff_type(7))

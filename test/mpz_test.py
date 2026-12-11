@@ -38,6 +38,16 @@ class TestMpz(unittest.TestCase):
                     raise RuntimeError('boom')
             self.assertEqual(clear.call_count, 2)
 
+    @needs_gmp
+    def test_bad_value_is_refused_and_cleared(self):
+        # None used to mean 0, and a value that fails to convert used to leak the mpz
+        with mock.patch.object(_mpz, '_clear', wraps=_mpz._clear) as clear:
+            for bad in (1.5, None):
+                with self.assertRaises(TypeError):
+                    with temp_mpz(bad):
+                        pass
+            self.assertEqual(clear.call_count, 2)
+
     def test_no_gmp(self):
         with mock.patch.object(yapi, 'hasGMP', return_value=False):
             with self.assertRaises(YicesException):

@@ -517,6 +517,52 @@ class TestModels(unittest.TestCase):
                          mdl.generalize_model_array([lower, upper], [y], Model.GEN_BY_SUBST))
         mdl.dispose()
 
+    def test_integer_arguments_are_range_checked(self):
+        # ctypes wraps out-of-range ints around to fit the C type: a negative cap or budget
+        # would become about 4 billion, and 2**32 + 1 a scalar index of 1
+        x = define_const('rx', real_t)
+        s = define_const('rs', Types.new_scalar_type(3))
+        mdl = Model()
+        mdl.set_integer(x, 3)
+        atom = Terms.arith_gt_atom(x, Terms.integer(1))
+        for bad in (-1, 2**32):
+            with self.assertRaises(YicesException):
+                mdl.implicant_cubes_for_formula(atom, bad)
+            with self.assertRaises(YicesException):
+                mdl.implicant_cubes_for_formulas([atom], bad)
+            with self.assertRaises(YicesException):
+                mdl.generalize_model_with_budget(atom, [x], Model.GEN_BY_PROJ_WIDE, bad)
+            with self.assertRaises(YicesException):
+                mdl.generalize_model_array_with_budget([atom], [x], Model.GEN_BY_PROJ_WIDE, bad)
+        for bad in (2**31, 2**32 + 1, -2**31 - 1):
+            with self.assertRaises(YicesException):
+                mdl.set_scalar(s, bad)
+        mdl.set_scalar(s, 1)
+        self.assertEqual(mdl.get_scalar_value(s), 1)
+        mdl.dispose()
+
+    def test_budget_changes_the_wide_projection(self):
+        x = define_const('bx', real_t)
+        y = define_const('by', real_t)
+        mdl = Model()
+        mdl.set_integer(x, 10)
+        mdl.set_integer(y, 1)
+        # exists y. one of three ranges of y, each of which projects to a different cube over x
+        ranges = [Terms.yand([Terms.arith_gt_atom(y, Terms.integer(-k)),
+                              Terms.arith_lt_atom(y, Terms.add(x, Terms.integer(j)))])
+                  for j, k in ((0, 0), (1, 5), (2, 9))]
+        formula = Terms.yor(ranges)
+        wide = Model.GEN_BY_PROJ_WIDE
+        one = mdl.generalize_model_with_budget(formula, [y], wide, 1)
+        three = mdl.generalize_model_with_budget(formula, [y], wide, 3)
+        unbounded = mdl.generalize_model_with_budget(formula, [y], wide, 0)
+        self.assertNotEqual(one, three)           # a budget of one cube gives a narrower result
+        self.assertEqual(three, unbounded)        # three cubes are all there is
+        self.assertEqual(mdl.generalize_model_array_with_budget([formula], [y], wide, 1), one)
+        for literal in one + three:
+            self.assertTrue(mdl.formula_true_in_model(literal))
+        mdl.dispose()
+
     def test_non_finite_floats_are_refused(self):
         # the library divides by zero, and the process dies, on inf and nan
         r = define_const('nf', real_t)

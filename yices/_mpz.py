@@ -24,10 +24,13 @@ def _clear(z):
 @contextmanager
 def temp_mpz(value=0):
     """Yields a new mpz_t object set to the Python int value, and clears it on exit."""
-    z = yapi.yices_new_mpz(value) if yapi.hasGMP() else None
+    z = yapi.yices_new_mpz() if yapi.hasGMP() else None
     if z is None:
         raise YicesException(msg='this function needs the GMP library, which is not available\n')
     try:
+        # inside the try, so that a value that does not convert (a TypeError for None, a float, ...)
+        # still clears z; N.B. yices_new_mpz(None) would silently mean 0
+        yapi.yices_set_mpz(z, value)
         yield z
     finally:
         _clear(z)

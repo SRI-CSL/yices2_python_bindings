@@ -1,6 +1,7 @@
 """ The Types class provides Pythonesque static methods for constructing and manipulating yices' types."""
 import yices_api as yapi
 
+from ._argcheck import check_uint32
 from ._mpz import mpz_int, temp_mpz
 from .YicesException import YicesException
 
@@ -157,7 +158,7 @@ class Types:
     @staticmethod
     def type_variable(index):
         """Returns the type variable with the given index (for use in the body of a type macro)."""
-        tau = yapi.yices_type_variable(index)
+        tau = yapi.yices_type_variable(check_uint32(index, 'Types.type_variable: index'))
         if tau == Types.NULL_TYPE:
             raise YicesException('yices_type_variable')
         return tau
@@ -166,7 +167,7 @@ class Types:
     @staticmethod
     def type_constructor(name, arity):
         """Creates a type constructor with the given name and arity (arity >= 1), and returns its macro id."""
-        macro = yapi.yices_type_constructor(name, arity)
+        macro = yapi.yices_type_constructor(name, check_uint32(arity, 'Types.type_constructor: arity'))
         if macro == -1:
             raise YicesException('yices_type_constructor')
         return macro
@@ -205,7 +206,12 @@ class Types:
     # new in 2.7.0
     @staticmethod
     def delete_type_macro(macro):
-        """Deletes the macro or constructor with the given macro id; its name no longer refers to it."""
+        """Deletes the macro or constructor with the given macro id; its name no longer refers to it.
+
+        Raises a YicesException if the id is not valid (for instance if it was already deleted).
+        N.B. the library reports this only through its error state, so any error pending from an
+        earlier call is cleared first.
+        """
         yapi.yices_clear_error()
         yapi.yices_delete_type_macro(macro)
         if yapi.yices_error_code() != yapi.YICES_NO_ERROR:

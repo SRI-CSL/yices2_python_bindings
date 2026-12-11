@@ -15,6 +15,7 @@ from fractions import Fraction
 
 import yices_api as yapi
 
+from ._argcheck import check_int32, check_uint32
 from ._mpz import mpz_int, temp_mpz
 from .Yvals import Yval
 from .YicesException import YicesException
@@ -235,7 +236,7 @@ class Model:
     # new in 2.7.0
     def set_scalar(self, term, index):
         """set the value of a term of scalar or uninterpreted type to the constant with the given index."""
-        errcode = yapi.yices_model_set_scalar(self.model, term, index)
+        errcode = yapi.yices_model_set_scalar(self.model, term, check_int32(index, 'Model.set_scalar: index'))
         if errcode == -1:
             raise YicesException('yices_model_set_scalar')
 
@@ -613,6 +614,7 @@ class Model:
 
         Each cube is true in the model and implies the formula. Raises a YicesException if the formula is not true.
         """
+        check_uint32(max_cubes, 'Model.implicant_cubes_for_formula: max_cubes')
         termv = yapi.term_vector_t()
         yapi.yices_init_term_vector(termv)
         try:
@@ -625,6 +627,7 @@ class Model:
     # new in 2.8.0
     def implicant_cubes_for_formulas(self, term_array, max_cubes=0):
         """Same as implicant_cubes_for_formula for the conjunction of the formulas in term_array."""
+        check_uint32(max_cubes, 'Model.implicant_cubes_for_formulas: max_cubes')
         tarray = yapi.make_term_array(term_array)
         termv = yapi.term_vector_t()
         yapi.yices_init_term_vector(termv)
@@ -638,6 +641,7 @@ class Model:
     # new in 2.8.0
     def generalize_model_with_budget(self, term, elim_array, mode, cube_budget):
         """Same as generalize_model, with a budget on the number of cubes (used by Model.GEN_BY_PROJ_WIDE only)."""
+        check_uint32(cube_budget, 'Model.generalize_model_with_budget: cube_budget')
         var_array = yapi.make_term_array(elim_array)
         termv = yapi.term_vector_t()
         yapi.yices_init_term_vector(termv)
@@ -653,6 +657,7 @@ class Model:
     # new in 2.8.0
     def generalize_model_array_with_budget(self, term_array, elim_array, mode, cube_budget):
         """Same as generalize_model_array, with a budget on the number of cubes (used by Model.GEN_BY_PROJ_WIDE only)."""
+        check_uint32(cube_budget, 'Model.generalize_model_array_with_budget: cube_budget')
         tarray = yapi.make_term_array(term_array)
         var_array = yapi.make_term_array(elim_array)
         termv = yapi.term_vector_t()

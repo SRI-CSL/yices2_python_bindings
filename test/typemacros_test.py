@@ -8,8 +8,13 @@ from yices.YicesException import YicesException
 from .utils import library_has_macro_fix
 
 
-@unittest.skipUnless(library_has_macro_fix(), 'needs a libyices with the type macro fixes of SRI-CSL/yices2#758')
 class TestTypeMacros(unittest.TestCase):
+
+    @classmethod
+    def setUpClass(cls):
+        # checked here, not by a decorator, so that merely importing this module does not run the probe
+        if not library_has_macro_fix():
+            raise unittest.SkipTest('needs a libyices with the type macro fixes of SRI-CSL/yices2#758')
 
     def setUp(self):
         Yices.init()
@@ -48,6 +53,13 @@ class TestTypeMacros(unittest.TestCase):
             Types.type_macro('novars', [], self.int_t)
         with self.assertRaises(YicesException):
             Types.delete_type_macro(-5)
+        # uint32 arguments must not wrap around (2**32 + 1 would silently be arity 1)
+        for bad in (-1, 2**32, 2**32 + 1):
+            with self.assertRaises(YicesException):
+                Types.type_variable(bad)
+            with self.assertRaises(YicesException):
+                Types.type_constructor('wrapped', bad)
+        self.assertIsNone(Types.get_macro_by_name('wrapped'))
 
     def test_shadowed_name(self):
         old = Types.type_constructor('plist', 1)
