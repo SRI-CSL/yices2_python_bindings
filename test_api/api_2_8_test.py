@@ -4,6 +4,7 @@ enum constants that changed value when finite fields were added in 2.7.0.
 import unittest
 
 from ctypes import c_int32, c_uint32, c_double
+from unittest import mock
 
 import yices_api as yapi
 
@@ -81,6 +82,45 @@ class TestGmpHelpers(unittest.TestCase):
         self.assertEqual(mpq_str(yapi.yices_new_mpq(2**70, 3 * 2**70)), '1/3')
         with self.assertRaises(ValueError):
             yapi.yices_new_mpq(1, 0)
+
+    def test_mpq_lone_numerator_and_negative_denominator(self):
+        def mpq_str(q):
+            return yapi.yices_term_to_string(yapi.yices_mpq(q), 80, 1, 0)
+        # a numerator alone is a whole number (yices_new_mpq(0) used to be accepted, and must still be)
+        self.assertEqual(mpq_str(yapi.yices_new_mpq(0)), '0')
+        self.assertEqual(mpq_str(yapi.yices_new_mpq(5)), '5')
+        self.assertEqual(mpq_str(yapi.yices_new_mpq('7')), '7')
+        # the sign of the denominator goes to the numerator, as it does for strings
+        self.assertEqual(mpq_str(yapi.yices_new_mpq(1, -2)), '-1/2')
+        self.assertEqual(mpq_str(yapi.yices_new_mpq('1', '-2')), '-1/2')
+        self.assertEqual(mpq_str(yapi.yices_new_mpq(-1, -2)), '1/2')
+
+    def test_numbers_of_more_than_4300_digits(self):
+        """Python 3.11 refuses to convert an int of more than 4300 decimal digits to or from a str."""
+        for val in (3**10000, -(3**10000), 10**5000 + 7):
+            self.assertEqual(yapi.yices_get_mpz_int(yapi.yices_new_mpz(val)), val)
+        q = yapi.yices_new_mpq(3**10000, 5**10000)
+        expected = yapi.yices_division(yapi.yices_mpz(yapi.yices_new_mpz(3**10000)),
+                                       yapi.yices_mpz(yapi.yices_new_mpz(5**10000)))
+        self.assertGreaterEqual(expected, 0)
+        self.assertEqual(yapi.yices_mpq(q), expected)
+
+    def test_missing_gmp_library(self):
+        """CDLL raises OSError when a library cannot be loaded: hasGMP must answer False, not raise it."""
+        saved = (yapi.libgmp, yapi.libgmpFailed)
+        yapi.libgmp, yapi.libgmpFailed = None, None
+        try:
+            with mock.patch.object(yapi, 'CDLL', side_effect=OSError('libgmp is not here')) as cdll:
+                self.assertFalse(yapi.hasGMP())
+                self.assertFalse(yapi.hasGMP())
+                self.assertEqual(cdll.call_count, 1, 'it must not try to load the library again')
+                self.assertIsNone(yapi.yices_new_mpz(5))
+                self.assertIsNone(yapi.yices_new_mpq(1, 2))
+                # the functions that take an mpz refuse the None that the creation gave
+                with self.assertRaises(yapi.YicesAPIException):
+                    yapi.yices_mpz(None)
+        finally:
+            yapi.libgmp, yapi.libgmpFailed = saved
 
     def test_mpq_zero_denominator_strings(self):
         """A zero denominator given as strings used to kill the interpreter (SIGFPE in gmp)."""
@@ -374,6 +414,27 @@ class TestFiniteFields(unittest.TestCase):
         self.assertEqual(seen[x], '2')
         self.assertEqual(seen[y], '1')
 
+    def test_atoms_are_evaluated(self):
+        """The atoms say what they mean: equality, disequality, and the same with zero."""
+        ff_t = yapi.yices_ff_type(yapi.yices_new_mpz(7))
+        x, y, z, w = (uninterpreted(ff_t, name) for name in ('atx', 'aty', 'atz', 'atw'))
+        mdl = empty_model()
+        for term, val in ((x, 3), (y, 3), (z, 4), (w, 0)):
+            self.assertEqual(yapi.yices_model_set_ff_mpz(mdl, term, yapi.yices_new_mpz(val)), 0)
+
+        def holds(atom):
+            self.assertGreaterEqual(atom, 0)
+            return yapi.yices_formula_true_in_model(mdl, atom)
+        self.assertEqual(holds(yapi.yices_ff_eq_atom(x, y)), 1)
+        self.assertEqual(holds(yapi.yices_ff_eq_atom(x, z)), 0)
+        self.assertEqual(holds(yapi.yices_ff_neq_atom(x, y)), 0)
+        self.assertEqual(holds(yapi.yices_ff_neq_atom(x, z)), 1)
+        self.assertEqual(holds(yapi.yices_ff_eq0_atom(w)), 1)
+        self.assertEqual(holds(yapi.yices_ff_eq0_atom(x)), 0)
+        self.assertEqual(holds(yapi.yices_ff_neq0_atom(w)), 0)
+        self.assertEqual(holds(yapi.yices_ff_neq0_atom(x)), 1)
+        yapi.yices_free_model(mdl)
+
     def test_model_values(self):
         order = yapi.yices_new_mpz(7)
         ff_t = yapi.yices_ff_type(order)
@@ -552,6 +613,39 @@ class TestModelBuilders(unittest.TestCase):
         yapi.yices_clear_error()
         yapi.yices_free_model(mdl)
 
+    def test_zero_division_getters_return_what_was_set(self):
+        """Each getter returns its own function: the value of a division by zero is 42, 7 and 9."""
+        mdl = empty_model()
+        rx = uninterpreted(self.real_t, 'zrx')
+        ix = uninterpreted(self.int_t, 'zix')
+        iy = uninterpreted(self.int_t, 'ziy')
+        for term, val in ((rx, 42), (ix, 7), (iy, 9)):
+            self.assertEqual(yapi.yices_model_set_int32(mdl, term, val), 0)
+        real_fun_t = yapi.yices_function_type1(self.real_t, self.real_t)
+        int_fun_t = yapi.yices_function_type1(self.int_t, self.int_t)
+        for setter, fun_t, term in ((yapi.yices_model_set_zero_rdiv_function, real_fun_t, rx),
+                                    (yapi.yices_model_set_zero_idiv_function, int_fun_t, ix),
+                                    (yapi.yices_model_set_zero_mod_function, int_fun_t, iy)):
+            fun = yapi.yval_t()
+            self.assertEqual(yapi.yices_model_make_function(mdl, fun_t, 0, yapi.make_empty_yval_array(0),
+                                                            yval_of(mdl, term), fun), 0)
+            self.assertEqual(setter(mdl, fun), 0)
+
+        for getter, expected in ((yapi.yices_model_get_zero_rdiv_function, 42),
+                                 (yapi.yices_model_get_zero_idiv_function, 7),
+                                 (yapi.yices_model_get_zero_mod_function, 9)):
+            fun = yapi.yval_t()
+            self.assertEqual(getter(mdl, fun), 0)
+            default = yapi.yval_t()
+            mappings = yapi.yval_vector_t()
+            yapi.yices_init_yval_vector(mappings)
+            self.assertEqual(yapi.yices_val_expand_function(mdl, fun, default, mappings), 0)
+            value = c_int32()
+            self.assertEqual(yapi.yices_val_get_int32(mdl, default, value), 0)
+            self.assertEqual(value.value, expected)
+            yapi.yices_delete_yval_vector(mappings)
+        yapi.yices_free_model(mdl)
+
     def test_zero_idiv_and_mod_functions(self):
         """The idiv and mod setters work too (each in a fresh model: see the test above)."""
         five, zero = yapi.yices_int32(5), yapi.yices_int32(0)
@@ -612,6 +706,80 @@ class TestModelBuilders(unittest.TestCase):
             self.assertEqual(yapi.yices_generalize_model_array_with_budget(mdl, 1, yapi.make_term_array([atom]),
                                                                            1, elim, mode, 4, v), 0, mode)
             yapi.yices_delete_term_vector(v)
+        yapi.yices_free_model(mdl)
+
+    @staticmethod
+    def _terms(vector):
+        return [vector.data[i] for i in range(vector.size)]
+
+    def test_cube_cap(self):
+        """max_cubes limits the number of cubes, 0 means no limit; the cubes are separated by NULL_TERM."""
+        mdl = empty_model()
+        x = uninterpreted(self.real_t, 'cx')
+        self.assertEqual(yapi.yices_model_set_int32(mdl, x, 3), 0)
+        # two disjuncts, both true: the implicants are one cube for each
+        formula = yapi.yices_or2(yapi.yices_arith_gt_atom(x, yapi.yices_int32(1)),
+                                 yapi.yices_arith_gt_atom(x, yapi.yices_int32(2)))
+
+        def number_of_cubes(cap, array=False):
+            v = yapi.term_vector_t()
+            yapi.yices_init_term_vector(v)
+            if array:
+                code = yapi.yices_implicant_cubes_for_formulas(mdl, 1, yapi.make_term_array([formula]), cap, v)
+            else:
+                code = yapi.yices_implicant_cubes_for_formula(mdl, formula, cap, v)
+            self.assertGreaterEqual(code, 0)
+            terms = self._terms(v)
+            yapi.yices_delete_term_vector(v)
+            cubes = [[]]
+            for term in terms:
+                if term == -1:
+                    cubes.append([])
+                else:
+                    cubes[-1].append(term)
+            return len([cube for cube in cubes if cube])
+        for array in (False, True):
+            self.assertEqual(number_of_cubes(1, array), 1, array)
+            self.assertEqual(number_of_cubes(2, array), 2, array)
+            self.assertEqual(number_of_cubes(0, array), 2, array)
+        yapi.yices_free_model(mdl)
+
+    def test_generalization_budget_and_mode(self):
+        """The budget limits the cubes that the wide projection uses, and the mode selects the projection."""
+        mdl = empty_model()
+        x = uninterpreted(self.real_t, 'gx')
+        y = uninterpreted(self.real_t, 'gy')
+        self.assertEqual(yapi.yices_model_set_int32(mdl, x, 10), 0)
+        self.assertEqual(yapi.yices_model_set_int32(mdl, y, 1), 0)
+        # exists y: one of three ranges of y, each of them projects to a different cube over x
+        ranges = [yapi.yices_and2(yapi.yices_arith_gt_atom(y, yapi.yices_int32(-low)),
+                                  yapi.yices_arith_lt_atom(y, yapi.yices_add(x, yapi.yices_int32(shift))))
+                  for shift, low in ((0, 0), (1, 5), (2, 9))]
+        formula = yapi.yices_or(3, yapi.make_term_array(ranges))
+        self.assertEqual(yapi.yices_formula_true_in_model(mdl, formula), 1)
+        elim = yapi.make_term_array([y])
+
+        def generalize(mode, budget, array=False):
+            v = yapi.term_vector_t()
+            yapi.yices_init_term_vector(v)
+            if array:
+                code = yapi.yices_generalize_model_array_with_budget(
+                    mdl, 1, yapi.make_term_array([formula]), 1, elim, mode, budget, v)
+            else:
+                code = yapi.yices_generalize_model_with_budget(mdl, formula, 1, elim, mode, budget, v)
+            self.assertEqual(code, 0)
+            terms = self._terms(v)
+            yapi.yices_delete_term_vector(v)
+            return terms
+        wide = yapi.YICES_GEN_BY_PROJ_WIDE
+        one, three, unbounded = generalize(wide, 1), generalize(wide, 3), generalize(wide, 0)
+        self.assertNotEqual(one, three)            # a budget of one cube gives a narrower result
+        self.assertEqual(three, unbounded)         # three cubes are all there is, 0 is no limit
+        self.assertNotEqual(generalize(yapi.YICES_GEN_BY_PROJ, 3), three)    # the mode matters
+        self.assertEqual(generalize(wide, 1, array=True), one)
+        self.assertEqual(generalize(wide, 3, array=True), three)
+        for term in one + three:
+            self.assertEqual(yapi.yices_formula_true_in_model(mdl, term), 1)
         yapi.yices_free_model(mdl)
 
 

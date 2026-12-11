@@ -341,13 +341,17 @@ def hasGMP():
     if libgmppath is None:
         libgmpFailed = True
         return False
-    libgmp = CDLL(libgmppath)
-    if libgmp is not None:
-        sys.stderr.write('\nLoading gmp library from {0}.\n'.format(libgmppath))
-        libgmpFailed = False
-        return True
-    libgmpFailed = True
-    return False
+    try:
+        libgmp = CDLL(libgmppath)
+    except OSError as exception:
+        # CDLL raises when the library cannot be loaded (it does not return None)
+        sys.stderr.write('\nCould not load the gmp library {0}: {1}.\n'.format(libgmppath, exception))
+        libgmp = None
+        libgmpFailed = True
+        return False
+    sys.stderr.write('\nLoading gmp library from {0}.\n'.format(libgmppath))
+    libgmpFailed = False
+    return True
 
 # From yices_limits.h
 
@@ -596,7 +600,7 @@ INVALID_TYPE_OP = 41
 INVALID_TERM_OP = 42
 INVALID_FFSIZE = 43
 INCOMPATIBLE_FFSIZES = 44
-FFTYPE_REQUIRED = 45
+FFTYPE_REQUIRED = 45   # N.B. not in the 2.8.0 release (a development version of libyices reports it)
 
 # parser errors
 INVALID_TOKEN = 100
@@ -684,7 +688,7 @@ MDL_GEN_UNSUPPORTED_TERM = 903
 MCSAT_ERROR_UNSUPPORTED_THEORY = 1000
 MCSAT_ERROR_ASSUMPTION_TERM_NOT_SUPPORTED = 1001
 MCSAT_ERROR_ASSUMPTION_TYPE_NOT_SUPPORTED = 1002
-MCSAT_ERROR_MODEL_CHECK_FAILED = 1003
+MCSAT_ERROR_MODEL_CHECK_FAILED = 1003   # N.B. not in the 2.8.0 release (a development version of libyices reports it)
 
 # output and internal errors
 OUTPUT_ERROR = 9000
@@ -6379,7 +6383,8 @@ def yices_new_mpq(num=None, den=None):
     libgmp.__gmpq_init(byref(new_mpq_))
     if num is not None:
         if den is None:
-            raise TypeError('new_mpq: num and den must be given together')
+            # a numerator alone is a whole number (yices_new_mpq(0) is accepted by the older bindings)
+            den = '1' if isinstance(num, str) else 1
         yices_set_mpq(new_mpq_, num, den)
     return new_mpq_
 
@@ -6407,7 +6412,7 @@ def yices_set_mpz(vmpz, val):  # pylint: disable=inconsistent-return-statements
         if -_LONG_LIMIT <= val < _LONG_LIMIT:
             set_si(byref(vmpz), val)
         else:
-            set_str(byref(vmpz), str(val).encode(), 10)   # does not fit in a C long
+            set_str(byref(vmpz), format(val, 'x').encode(), 16)   # does not fit in a C long (base 16: see the note at get_str)
         return True
     raise TypeError('set_mpz: val should be a string or integer')
 
@@ -6423,9 +6428,10 @@ def yices_get_mpz_int(vmpz):
     get_str.restype = c_char_p
     get_str.argtypes = [c_char_p, c_int, POINTER(mpz_t)]
     # sizeinbase is exact or one too big; add room for the sign and the terminating NUL
-    buf = create_string_buffer(sizeinbase(byref(vmpz), 10) + 2)
-    get_str(buf, 10, byref(vmpz))
-    return int(buf.value)
+    # N.B. base 16: since Python 3.11, int() and str() refuse more than 4300 digits, except in a power of two base
+    buf = create_string_buffer(sizeinbase(byref(vmpz), 16) + 2)
+    get_str(buf, 16, byref(vmpz))
+    return int(buf.value, 16)
 
 @catch_uninitialized()
 def yices_set_mpq(vmpq, num, den):
@@ -6453,12 +6459,15 @@ def yices_set_mpq(vmpq, num, den):
             raise TypeError('set_mpq: num and den should both be strings or integers')
     elif isinstance(num, int):
         if isinstance(den, int):
-            if den <= 0:
-                raise ValueError('set_mpq: den must be positive')
+            if den == 0:
+                raise ValueError('set_mpq: den must not be zero')
+            if den < 0:
+                # as for the strings, the sign of the denominator goes to the numerator
+                num, den = -num, -den
             if -_LONG_LIMIT <= num < _LONG_LIMIT and den < 2 * _LONG_LIMIT:
                 set_si(byref(vmpq), num, den)
             else:
-                set_str(byref(vmpq), '{0}/{1}'.format(num, den).encode(), 10)   # does not fit in a C long
+                set_str(byref(vmpq), '{0:x}/{1:x}'.format(num, den).encode(), 16)   # does not fit in a C long (base 16: see yices_get_mpz_int)
         else:
             raise TypeError('set_mpq: num and den should both be strings or integers')
     else:
