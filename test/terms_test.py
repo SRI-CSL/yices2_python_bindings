@@ -1,9 +1,14 @@
 import unittest
 
+from unittest import mock
+
+import yices_api as yapi
+
 from yices.Constructors import Constructor
 from yices.Terms import Terms
 from yices.Types import Types
 from yices.Yices import Yices
+from yices.YicesException import YicesException
 
 # pylint: disable=R0914
 # pylint: disable=W0612
@@ -272,3 +277,68 @@ class TestTerms(unittest.TestCase):
         projarg1 = Terms.proj_arg(select2)
         self.assertEqual(Terms.proj_index(select2), 2)
         self.assertEqual(Terms.proj_arg(select2), tupconst1)
+
+    def test_finite_field_terms(self):
+        t7 = Types.ff_type(7)
+        t11 = Types.ff_type(11)
+
+        def const(v):
+            return Terms.ff_const(v, 7)
+
+        # constants are reduced modulo the order, whatever the size or the sign of the value
+        self.assertEqual(Terms.ff_const_value(const(10)), 3)
+        self.assertEqual(Terms.ff_const_value(const(-1)), 6)
+        self.assertEqual(Terms.ff_const_value(const(2**200)), 4)
+
+        c2, c3, c4, c5 = const(2), const(3), const(4), const(5)
+        self.assertEqual(Terms.ff_const_value(Terms.ff_add(c3, c5)), 1)
+        self.assertEqual(Terms.ff_const_value(Terms.ff_sub(c3, c5)), 5)
+        self.assertEqual(Terms.ff_const_value(Terms.ff_neg(c3)), 4)
+        self.assertEqual(Terms.ff_const_value(Terms.ff_mul(c3, c5)), 1)
+        self.assertEqual(Terms.ff_const_value(Terms.ff_square(c4)), 2)
+        self.assertEqual(Terms.ff_const_value(Terms.ff_power(c3, 3)), 6)
+        self.assertEqual(Terms.ff_const_value(Terms.ff_sum([c3, c4, c5])), 5)
+        self.assertEqual(Terms.ff_const_value(Terms.ff_product([c3, c4, c5])), 4)
+
+        x = Terms.new_uninterpreted_term(t7, 'ffx')
+        y = Terms.new_uninterpreted_term(t7, 'ffy')
+        z = Terms.new_uninterpreted_term(t11, 'ffz')
+        for atom in (Terms.ff_eq_atom(x, y), Terms.ff_neq_atom(x, y), Terms.ff_eq0_atom(x), Terms.ff_neq0_atom(x)):
+            self.assertTrue(Terms.is_bool(atom))
+        self.assertTrue(Terms.is_ff(x))
+        self.assertFalse(Terms.is_ff(Terms.zero()))
+
+        # the components of finite-field sums: 2*x + y, and x + 3 (whose constant has no term)
+        s = Terms.ff_add(Terms.ff_mul(c2, x), y)
+        self.assertEqual(Terms.constructor(s), Constructor.FF_SUM)
+        parts = {Terms.ffsum_component(s, i) for i in range(Terms.num_children(s))}
+        self.assertEqual(parts, {(2, x), (1, y)})
+        s2 = Terms.ff_add(x, c3)
+        parts2 = {Terms.ffsum_component(s2, i) for i in range(Terms.num_children(s2))}
+        self.assertEqual(parts2, {(3, Terms.NULL_TERM), (1, x)})
+
+        bad_calls = (lambda: Terms.ff_add(x, z),                    # different orders
+                     lambda: Terms.ff_add(x, Terms.integer(1)),     # not a finite-field term
+                     lambda: Terms.ff_sum([]),
+                     lambda: Terms.ff_product([]),
+                     lambda: Terms.ff_const(1, 8),                  # 8 is not a prime
+                     lambda: Terms.ff_const_value(x),               # not a constant
+                     lambda: Terms.ffsum_component(x, 0))           # not a sum
+        for bad in bad_calls:
+            with self.assertRaises(YicesException):
+                bad()
+
+    def test_finite_field_terms_without_gmp(self):
+        c3 = Terms.ff_const(3, 7)
+        with mock.patch.object(yapi, 'hasGMP', return_value=False):
+            with self.assertRaises(YicesException):
+                Terms.ff_const(1, 7)
+            with self.assertRaises(YicesException):
+                Terms.ff_const_value(c3)
+
+    def test_finite_field_terms_with_an_old_library(self):
+        x = Terms.new_uninterpreted_term(Types.ff_type(7))
+        missing = yapi.YicesAPIException('not available in this version of the Yices library')
+        with mock.patch.object(yapi, 'yices_type_is_ff', side_effect=missing):
+            with self.assertRaises(YicesException):
+                Terms.is_ff(x)

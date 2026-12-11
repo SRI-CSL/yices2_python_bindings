@@ -2,6 +2,7 @@
 import ctypes
 import yices_api as yapi
 
+from ._mpz import mpz_int, temp_mpz
 from .YicesException import YicesException
 from .Types import Types
 from .Constructors import Constructor
@@ -426,6 +427,102 @@ class Terms:
         if retval == Terms.NULL_TERM:
             raise YicesException('yices_arith_lt0_atom')
         return retval
+
+
+    # finite-field terms (new in 2.8.0)
+    #
+    # The values and orders of finite fields are Python ints; the order of a finite
+    # field has to be a prime. These functions need the GMP library.
+
+    @staticmethod
+    def _checked(retval, function):
+        """Returns the term retval, or raises a YicesException about function if retval is NULL_TERM."""
+        if retval == Terms.NULL_TERM:
+            raise YicesException(function)
+        return retval
+
+    @staticmethod
+    def ff_const(value, order):
+        """Returns the finite-field constant value (modulo order) in the field of the given prime order."""
+        with temp_mpz(value) as val, temp_mpz(order) as mod:
+            return Terms._checked(yapi.yices_ff_const(val, mod), 'yices_ff_const')
+
+    @staticmethod
+    def ff_add(lhs, rhs):
+        return Terms._checked(yapi.yices_ff_add(lhs, rhs), 'yices_ff_add')
+
+    @staticmethod
+    def ff_sub(lhs, rhs):
+        return Terms._checked(yapi.yices_ff_sub(lhs, rhs), 'yices_ff_sub')
+
+    @staticmethod
+    def ff_mul(lhs, rhs):
+        return Terms._checked(yapi.yices_ff_mul(lhs, rhs), 'yices_ff_mul')
+
+    @staticmethod
+    def ff_neg(term):
+        return Terms._checked(yapi.yices_ff_neg(term), 'yices_ff_neg')
+
+    @staticmethod
+    def ff_square(term):
+        return Terms._checked(yapi.yices_ff_square(term), 'yices_ff_square')
+
+    @staticmethod
+    def ff_power(term, exponent):
+        return Terms._checked(yapi.yices_ff_power(term, exponent), 'yices_ff_power')
+
+    @staticmethod
+    def ff_sum(terms):
+        return Terms._checked(yapi.yices_ff_sum(len(terms), yapi.make_term_array(terms)), 'yices_ff_sum')
+
+    @staticmethod
+    def ff_product(terms):
+        return Terms._checked(yapi.yices_ff_product(len(terms), yapi.make_term_array(terms)), 'yices_ff_product')
+
+    @staticmethod
+    def ff_eq_atom(lhs, rhs):
+        return Terms._checked(yapi.yices_ff_eq_atom(lhs, rhs), 'yices_ff_eq_atom')
+
+    @staticmethod
+    def ff_neq_atom(lhs, rhs):
+        return Terms._checked(yapi.yices_ff_neq_atom(lhs, rhs), 'yices_ff_neq_atom')
+
+    @staticmethod
+    def ff_eq0_atom(term):
+        return Terms._checked(yapi.yices_ff_eq0_atom(term), 'yices_ff_eq0_atom')
+
+    @staticmethod
+    def ff_neq0_atom(term):
+        return Terms._checked(yapi.yices_ff_neq0_atom(term), 'yices_ff_neq0_atom')
+
+    @staticmethod
+    def is_ff(term):
+        """Returns True if the term is a finite-field term.
+
+        Raises a YicesException if the library is too old to have yices_type_is_ff
+        (it was added after the 2.8.0 release).
+        """
+        return Types.is_ff(Terms.type_of_term(term))
+
+    @staticmethod
+    def ff_const_value(term):
+        """Returns the value (in [0, order)) of a finite-field constant, as a Python int."""
+        with temp_mpz() as val:
+            if yapi.yices_ff_const_value(term, val) == -1:
+                raise YicesException('yices_ff_const_value')
+            return mpz_int(val)
+
+    @staticmethod
+    def ffsum_component(term, i):
+        """Returns the i-th component of a finite-field sum, as the pair (coefficient, term).
+
+        The coefficient is a Python int; the term is NULL_TERM for the constant component.
+        """
+        component = ctypes.c_int32()
+        with temp_mpz() as coeff:
+            if yapi.yices_ffsum_component(term, i, coeff, component) == -1:
+                raise YicesException('yices_ffsum_component')
+            return (mpz_int(coeff), component.value)
 
 
     #bv term constructors
