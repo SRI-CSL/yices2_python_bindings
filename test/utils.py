@@ -1,6 +1,42 @@
+import functools
+import os
+import subprocess
+import sys
+
 from yices.Types import Types
 from yices.Terms import Terms
 from yices.YicesException import YicesException
+
+
+# Deletes a type constructor twice; a libyices with the type macro fixes of SRI-CSL/yices2#758
+# reports INVALID_MACRO the second time, an older one may crash (hence the subprocess).
+_MACRO_FIX_PROBE = '''
+import yices_api as y
+y.yices_init()
+c = y.yices_type_constructor('probe_c', 1)
+y.yices_delete_type_macro(c)
+y.yices_clear_error()
+y.yices_delete_type_macro(c)
+print('FIXED' if y.yices_error_code() == y.INVALID_MACRO else 'OLD')
+'''
+
+
+@functools.lru_cache(maxsize=None)
+def library_has_macro_fix():
+    """True if the loaded libyices survives and reports bad type macro ids (the fixes of yices2#758).
+
+    The environment variable YICES_TEST_MACROS=1 (resp. 0) forces the answer to True (resp. False).
+    """
+    forced = os.environ.get('YICES_TEST_MACROS')
+    if forced in ('0', '1'):
+        return forced == '1'
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    try:
+        done = subprocess.run([sys.executable, '-c', _MACRO_FIX_PROBE], cwd=root,
+                              capture_output=True, text=True, timeout=60, check=False)
+    except subprocess.TimeoutExpired:
+        return False
+    return done.returncode == 0 and 'FIXED' in done.stdout
 
 
 def isstr(s):

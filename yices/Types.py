@@ -146,6 +146,77 @@ class Types:
                 raise YicesException('yices_set_term_name')
         return (tau, elements)
 
+    # type macros and constructors
+    #
+    # N.B. a macro id is an int, but it is not a type: it is only meaningful to the
+    # functions below. Macro ids are never reused after delete_type_macro, and the
+    # types instantiated before the deletion remain valid (this needs a libyices
+    # with the fixes of SRI-CSL/yices2#758).
+
+    # new in 2.7.0
+    @staticmethod
+    def type_variable(index):
+        """Returns the type variable with the given index (for use in the body of a type macro)."""
+        tau = yapi.yices_type_variable(index)
+        if tau == Types.NULL_TYPE:
+            raise YicesException('yices_type_variable')
+        return tau
+
+    # new in 2.7.0
+    @staticmethod
+    def type_constructor(name, arity):
+        """Creates a type constructor with the given name and arity (arity >= 1), and returns its macro id."""
+        macro = yapi.yices_type_constructor(name, arity)
+        if macro == -1:
+            raise YicesException('yices_type_constructor')
+        return macro
+
+    # new in 2.7.0
+    @staticmethod
+    def type_macro(name, tvars, body):
+        """Creates a type macro and returns its macro id.
+
+        - tvars is a non-empty list of distinct type variables (see type_variable)
+        - body is a type, usually built from the type variables
+        """
+        macro = yapi.yices_type_macro(name, len(tvars), yapi.make_type_array(tvars), body)
+        if macro == -1:
+            raise YicesException('yices_type_macro')
+        return macro
+
+    # new in 2.7.0
+    @staticmethod
+    def instance_type(macro, types):
+        """Instantiates the macro or constructor with the given macro id on the list of types."""
+        tau = yapi.yices_instance_type(macro, len(types), yapi.make_type_array(types))
+        if tau == Types.NULL_TYPE:
+            raise YicesException('yices_instance_type')
+        return tau
+
+    # new in 2.7.0
+    @staticmethod
+    def get_macro_by_name(name):
+        """Returns the macro id of the macro or constructor with the given name, or None if there is none."""
+        macro = yapi.yices_get_macro_by_name(name)
+        if macro == -1:
+            return None
+        return macro
+
+    # new in 2.7.0
+    @staticmethod
+    def delete_type_macro(macro):
+        """Deletes the macro or constructor with the given macro id; its name no longer refers to it."""
+        yapi.yices_clear_error()
+        yapi.yices_delete_type_macro(macro)
+        if yapi.yices_error_code() != yapi.YICES_NO_ERROR:
+            raise YicesException('yices_delete_type_macro')
+
+    # new in 2.7.0
+    @staticmethod
+    def remove_type_macro_name(name):
+        """Removes the name of a macro or constructor, which stays usable through its macro id (no-op for an unknown name)."""
+        yapi.yices_remove_type_macro_name(name)
+
 
     # recognizers
 
