@@ -1,0 +1,102 @@
+# Runs the unit tests of the bindings (test_api for yices_api.py, test for the yices package)
+# against a libyices that is built from the SRI-CSL/yices2 sources.
+#
+# Two versions of the library are tried:
+#  - master, the development version. It has the type macro fixes that test/typemacros_test.py
+#    needs, and the finite field queries that some tests of test/ need.
+#  - yices-2.8.0, the latest release. Those tests are skipped there; it makes sure that
+#    the bindings still work with a released library.
+# A manual run can pick another ref, such as a branch that has a fix that is not merged yet.
+
+name: Tests
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      yices_ref:
+        description: 'Branch, tag or commit of SRI-CSL/yices2 to build libyices from'
+        required: true
+        default: master
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: libyices ${{ matrix.yices }} / ${{ matrix.os }} / python ${{ matrix.python }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+        python: ['3.11', '3.14']
+        yices: ${{ fromJSON(github.event_name == 'workflow_dispatch' && format('[{0}]', toJSON(inputs.yices_ref)) || '["master", "yices-2.8.0"]') }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+
+      - name: Install the build dependencies of libyices
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" = "Linux" ]; then
+            sudo apt-get update
+            sudo apt-get install -y libgmp-dev gperf
+          else
+            brew install gmp gperf autoconf
+          fi
+
+      # The key changes when the ref moves to another commit, so master is rebuilt when it changes.
+      - name: Find out what libyices to build
+        id: yices
+        shell: bash
+        env:
+          YICES_REF: ${{ matrix.yices }}
+        run: |
+          state=$({ git ls-remote https://github.com/SRI-CSL/yices2.git "$YICES_REF" "$YICES_REF^{}"; echo "$YICES_REF"; } | sha256sum | cut -c1-16)
+          echo "key=libyices-$RUNNER_OS-$RUNNER_ARCH-$state" >> "$GITHUB_OUTPUT"
+          echo "prefix=$HOME/libyices" >> "$GITHUB_OUTPUT"
+
+      - name: Restore libyices
+        id: cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ steps.yices.outputs.prefix }}
+          key: ${{ steps.yices.outputs.key }}
+
+      - name: Build libyices
+        if: steps.cache.outputs.cache-hit != 'true'
+        shell: bash
+        env:
+          YICES_REF: ${{ matrix.yices }}
+          PREFIX: ${{ steps.yices.outputs.prefix }}
+        run: bash .github/scripts/build-libyices.sh "$YICES_REF" "$PREFIX"
+
+      # saved right after the build, so that a failing test does not make the next run build again
+      - name: Save libyices
+        if: steps.cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ steps.yices.outputs.prefix }}
+          key: ${{ steps.yices.outputs.key }}
+
+      - name: Run the tests
+        shell: bash
+        env:
+          PREFIX: ${{ steps.yices.outputs.prefix }}
+        run: |
+          # the bindings find libyices through the dynamic loader; GMP is on its default path on Linux
+          if [ "$RUNNER_OS" = "Linux" ]; then
+            export LD_LIBRARY_PATH="$PREFIX/lib"
+          else
+            export DYLD_LIBRARY_PATH="$PREFIX/lib:$(brew --prefix gmp)/lib"
+          fi
+          python -c 'import yices_api as y; print("libyices", y.yices_version, y.yices_build_mode, "mcsat:", bool(y.yices_has_mcsat()))'
+          python -m unittest discover -v -s test_api -t . -p '*_test.py'
+          python -m unittest discover -v -s test -t . -p '*_test.py'
