@@ -5,6 +5,8 @@ The objects made by yices_api.yices_new_mpz are never freed by yices_api, so the
 Pythonesque classes create them here, inside a context manager that clears them.
 """
 
+import operator
+
 from contextlib import contextmanager
 from ctypes import POINTER, byref
 
@@ -23,13 +25,16 @@ def _clear(z):
 
 @contextmanager
 def temp_mpz(value=0):
-    """Yields a new mpz_t object set to the Python int value, and clears it on exit."""
+    """Yields a new mpz_t object set to the Python int value, and clears it on exit.
+
+    Anything but an int is a TypeError: GMP would parse a str in base 0 (where '013' is octal),
+    and yices_new_mpz(None) would mean 0.
+    """
+    value = operator.index(value)
     z = yapi.yices_new_mpz() if yapi.hasGMP() else None
     if z is None:
         raise YicesException(msg='this function needs the GMP library, which is not available\n')
     try:
-        # inside the try, so that a value that does not convert (a TypeError for None, a float, ...)
-        # still clears z; N.B. yices_new_mpz(None) would silently mean 0
         yapi.yices_set_mpz(z, value)
         yield z
     finally:

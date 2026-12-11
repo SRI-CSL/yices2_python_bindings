@@ -87,3 +87,53 @@ class TestTypeMacros(unittest.TestCase):
         self.assertEqual(Types.instance_type(pair, [self.int_t, self.bool_t]),
                          Types.new_tuple_type([self.int_t, self.bool_t]))
         Types.remove_type_macro_name('unknown')
+
+
+class TestTypeMacroArguments(unittest.TestCase):
+    """Arguments that are refused before the library sees them, so that these tests run with any libyices."""
+
+    def setUp(self):
+        Yices.init()
+
+    def tearDown(self):
+        Yices.exit()
+
+    def test_names(self):
+        """A name that is not a str crashed the process (None) or was registered under another name (bytes, int)."""
+        v = Types.type_variable(0)
+        for bad in (None, b'abc', 5, 1.5):
+            for call in (lambda: Types.type_constructor(bad, 1),
+                         lambda: Types.type_macro(bad, [v], v),
+                         lambda: Types.get_macro_by_name(bad),
+                         lambda: Types.remove_type_macro_name(bad)):
+                with self.assertRaises(TypeError, msg=repr(bad)):
+                    call()
+        # the C string ends at a NUL character: the name would be cut
+        for bad in ('a\0b', '\0'):
+            for call in (lambda: Types.type_constructor(bad, 1),
+                         lambda: Types.type_macro(bad, [v], v),
+                         lambda: Types.get_macro_by_name(bad),
+                         lambda: Types.remove_type_macro_name(bad)):
+                with self.assertRaises(YicesException, msg=repr(bad)):
+                    call()
+        self.assertIsNone(Types.get_macro_by_name('a'))
+        self.assertIsNone(Types.get_macro_by_name('b'))
+
+    def test_ids_do_not_wrap_around(self):
+        """ctypes would wrap 2**32 + id around to id: delete_type_macro(2**32) deleted the macro 0."""
+        int_t = Types.int_type()
+        v = Types.type_variable(0)
+        for bad in (2**31, 2**32, 2**32 + 1, -2**31 - 1):
+            for call in (lambda: Types.delete_type_macro(bad),
+                         lambda: Types.instance_type(bad, [int_t]),
+                         lambda: Types.instance_type(0, [bad]),
+                         lambda: Types.type_macro('wrapped_m', [bad], v),
+                         lambda: Types.type_macro('wrapped_m', [v], bad)):
+                with self.assertRaises(YicesException, msg=bad):
+                    call()
+        self.assertIsNone(Types.get_macro_by_name('wrapped_m'))
+        for bad in (1.0, None, '3'):
+            with self.assertRaises(TypeError, msg=repr(bad)):
+                Types.delete_type_macro(bad)
+            with self.assertRaises(TypeError, msg=repr(bad)):
+                Types.instance_type(0, [bad])

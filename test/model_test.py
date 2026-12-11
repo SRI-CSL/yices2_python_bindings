@@ -1,3 +1,4 @@
+import ctypes
 import unittest
 
 from fractions import Fraction
@@ -579,6 +580,134 @@ class TestModels(unittest.TestCase):
         self.assertEqual(mdl.generalize_model_array_with_budget([formula], [y], wide, 1), one)
         for literal in one + three:
             self.assertTrue(mdl.formula_true_in_model(literal))
+        mdl.dispose()
+
+    @needs_gmp
+    def test_ids_do_not_wrap_around(self):
+        """ctypes would wrap 2**32 + id around to id, and the method would act on the term or type id."""
+        x = define_const('wx', real_t)
+        fun_t = Types.new_function_type([int_t], int_t)
+        # the terms that are set by a call that would work, if the id was not refused
+        ux = define_const('wux', real_t)
+        uff = define_const('wuff', Types.ff_type(7))
+        usc = define_const('wusc', Types.new_scalar_type(3))
+        utup = define_const('wutup', Types.new_tuple_type([int_t]))
+        uf = define_const('wuf', fun_t)
+        mdl = Model()
+        mdl.set_integer(x, 3)
+        atom = Terms.arith_gt_atom(x, Terms.integer(1))
+        yv = mdl.get_yval(x)
+        yv_int = mdl.get_yval(define_const('wint', int_t, '(+ 1 1)'))
+        wide = Model.GEN_BY_PROJ_WIDE
+
+        def w(ident):
+            return ident + 2**32
+        calls = [lambda: mdl.set_ff(w(uff), 1),
+                 lambda: mdl.set_term(w(ux), Terms.integer(1)), lambda: mdl.set_term(ux, w(Terms.integer(1))),
+                 lambda: mdl.set_double(w(ux), 1.5), lambda: mdl.set_float(w(ux), 1.5),
+                 lambda: mdl.set_scalar(w(usc), 0),
+                 lambda: mdl.get_yval(w(x)), lambda: mdl.set_yval(w(ux), yv),
+                 lambda: mdl.set_tuple(w(utup), [yv_int]), lambda: mdl.set_function(w(uf), [], yv_int),
+                 lambda: mdl.make_function(w(fun_t), [], yv_int),
+                 lambda: mdl.get_ff_value(w(uff)),
+                 lambda: mdl.project([w(x)]),
+                 lambda: mdl.implicant_cubes_for_formula(w(atom), 1),
+                 lambda: mdl.implicant_cubes_for_formulas([w(atom)], 1),
+                 lambda: mdl.generalize_model_with_budget(w(atom), [x], wide, 1),
+                 lambda: mdl.generalize_model_with_budget(atom, [w(x)], wide, 1),
+                 lambda: mdl.generalize_model_with_budget(atom, [x], w(wide), 1),
+                 lambda: mdl.generalize_model_array_with_budget([w(atom)], [x], wide, 1),
+                 lambda: mdl.generalize_model_array_with_budget([atom], [w(x)], wide, 1),
+                 lambda: mdl.generalize_model_array_with_budget([atom], [x], w(wide), 1)]
+        for i, call in enumerate(calls):
+            with self.assertRaises(YicesException, msg='call {0}'.format(i)):
+                call()
+        # a value of the wrong Python type is a TypeError, whatever the method
+        for call in (lambda: mdl.set_scalar(usc, 1.0), lambda: mdl.get_yval(1.5), lambda: mdl.project(['x']),
+                     lambda: mdl.generalize_model_with_budget(atom, [x], 1.5, 1)):
+            with self.assertRaises(TypeError):
+                call()
+        mdl.dispose()
+
+    def test_implicant_cubes_need_a_cap(self):
+        """The default used to be no cap at all, and 16 clauses (a or b) made it run for minutes."""
+        x = define_const('ncx', real_t)
+        mdl = Model()
+        mdl.set_integer(x, 3)
+        atom = Terms.arith_gt_atom(x, Terms.integer(1))
+        with self.assertRaises(TypeError):
+            mdl.implicant_cubes_for_formula(atom)
+        with self.assertRaises(TypeError):
+            mdl.implicant_cubes_for_formulas([atom])
+        mdl.dispose()
+
+    def test_empty_tuples_are_refused(self):
+        tup = define_const('etup', Types.new_tuple_type([int_t]))
+        mdl = Model()
+        with self.assertRaises(YicesException):
+            mdl.set_tuple(tup, [])
+        with self.assertRaises(YicesException):
+            mdl.make_tuple([])
+        mdl.dispose()
+
+    def test_set_float_rounds_to_single_precision(self):
+        x = define_const('sfx', real_t)
+        y = define_const('sfy', real_t)
+        mdl = Model()
+        mdl.set_float(x, 0.1)
+        mdl.set_double(y, 0.1)
+        single = Fraction(ctypes.c_float(0.1).value)
+        self.assertNotEqual(single, Fraction(0.1))
+        self.assertEqual(mdl.get_value(x), single)
+        self.assertEqual(mdl.get_value(y), Fraction(0.1))
+        mdl.dispose()
+
+    def test_zero_division_getters_return_their_own_function(self):
+        """Each getter returns the function that its setter was given: the values of x / 0, x div 0, x mod 0."""
+        real_fun_t = Types.new_function_type([real_t], real_t)
+        int_fun_t = Types.new_function_type([int_t], int_t)
+        mdl = Model()
+        for name, fun_t, var_t, value in (('rdiv', real_fun_t, real_t, 42), ('idiv', int_fun_t, int_t, 7),
+                                          ('mod', int_fun_t, int_t, 9)):
+            x = define_const('zg' + name, var_t)
+            mdl.set_integer(x, value)
+            getattr(mdl, 'set_zero_' + name + '_function')(mdl.make_function(fun_t, [], mdl.get_yval(x)))
+        for name, value in (('rdiv', 42), ('idiv', 7), ('mod', 9)):
+            fun = mdl.get_value_from_function_yval(getattr(mdl, 'get_zero_' + name + '_function')())
+            self.assertEqual(fun(5), value, name)
+        mdl.dispose()
+
+    def test_export_value_gives_the_value_in_the_destination(self):
+        """The descriptor that export_value returns is a descriptor of the destination model."""
+        a = define_const('xva', int_t)
+        b = define_const('xvb', int_t)
+        c = define_const('xvc', int_t)
+        src = Model()
+        src.set_integer(a, 5)
+        dst = Model()
+        dst.set_integer(b, 100)          # the nodes of dst are not the nodes of src
+        dst.set_integer(c, 200)
+        exported = src.export_value(dst, src.get_yval(a))
+        self.assertEqual(dst.get_value_from_yval(exported), 5)
+        src.dispose()
+        dst.dispose()
+
+    @needs_gmp
+    def test_finite_field_atoms_are_evaluated(self):
+        """The atoms say what they mean: equality, disequality, and the same with zero."""
+        ff_t = Types.ff_type(7)
+        x, y, z, w = (define_const(name, ff_t) for name in ('fax', 'fay', 'faz', 'faw'))
+        mdl = Model()
+        for term, val in ((x, 3), (y, 3), (z, 4), (w, 0)):
+            mdl.set_ff(term, val)
+        self.assertTrue(mdl.formula_true_in_model(Terms.ff_eq_atom(x, y)))
+        self.assertFalse(mdl.formula_true_in_model(Terms.ff_eq_atom(x, z)))
+        self.assertFalse(mdl.formula_true_in_model(Terms.ff_neq_atom(x, y)))
+        self.assertTrue(mdl.formula_true_in_model(Terms.ff_neq_atom(x, z)))
+        self.assertTrue(mdl.formula_true_in_model(Terms.ff_eq0_atom(w)))
+        self.assertFalse(mdl.formula_true_in_model(Terms.ff_eq0_atom(x)))
+        self.assertFalse(mdl.formula_true_in_model(Terms.ff_neq0_atom(w)))
+        self.assertTrue(mdl.formula_true_in_model(Terms.ff_neq0_atom(x)))
         mdl.dispose()
 
     def test_non_finite_floats_are_refused(self):

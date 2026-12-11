@@ -2,7 +2,7 @@
 import ctypes
 import yices_api as yapi
 
-from ._argcheck import check_int32, check_uint32
+from ._argcheck import check_id, check_ids, check_int32, check_uint32
 from ._mpz import mpz_int, temp_mpz
 from .YicesException import YicesException
 from .Types import Types
@@ -450,68 +450,67 @@ class Terms:
 
     @staticmethod
     def ff_add(lhs, rhs):
-        return Terms._checked(yapi.yices_ff_add(lhs, rhs), 'yices_ff_add')
+        return Terms._checked(yapi.yices_ff_add(check_id(lhs), check_id(rhs)), 'yices_ff_add')
 
     @staticmethod
     def ff_sub(lhs, rhs):
-        return Terms._checked(yapi.yices_ff_sub(lhs, rhs), 'yices_ff_sub')
+        return Terms._checked(yapi.yices_ff_sub(check_id(lhs), check_id(rhs)), 'yices_ff_sub')
 
     @staticmethod
     def ff_mul(lhs, rhs):
-        return Terms._checked(yapi.yices_ff_mul(lhs, rhs), 'yices_ff_mul')
+        return Terms._checked(yapi.yices_ff_mul(check_id(lhs), check_id(rhs)), 'yices_ff_mul')
 
     @staticmethod
     def ff_neg(term):
-        return Terms._checked(yapi.yices_ff_neg(term), 'yices_ff_neg')
+        return Terms._checked(yapi.yices_ff_neg(check_id(term)), 'yices_ff_neg')
 
     @staticmethod
     def ff_square(term):
-        return Terms._checked(yapi.yices_ff_square(term), 'yices_ff_square')
+        return Terms._checked(yapi.yices_ff_square(check_id(term)), 'yices_ff_square')
 
     @staticmethod
     def ff_power(term, exponent):
         """Returns term raised to the power exponent, an int in [0, 2**32) (the library's limit)."""
         check_uint32(exponent, 'Terms.ff_power: exponent')
-        return Terms._checked(yapi.yices_ff_power(term, exponent), 'yices_ff_power')
+        return Terms._checked(yapi.yices_ff_power(check_id(term), exponent), 'yices_ff_power')
 
     @staticmethod
     def ff_sum(terms):
-        return Terms._checked(yapi.yices_ff_sum(len(terms), yapi.make_term_array(terms)), 'yices_ff_sum')
+        return Terms._checked(yapi.yices_ff_sum(len(terms), yapi.make_term_array(check_ids(terms))), 'yices_ff_sum')
 
     @staticmethod
     def ff_product(terms):
-        return Terms._checked(yapi.yices_ff_product(len(terms), yapi.make_term_array(terms)), 'yices_ff_product')
+        return Terms._checked(yapi.yices_ff_product(len(terms), yapi.make_term_array(check_ids(terms))), 'yices_ff_product')
 
     @staticmethod
     def ff_eq_atom(lhs, rhs):
-        return Terms._checked(yapi.yices_ff_eq_atom(lhs, rhs), 'yices_ff_eq_atom')
+        return Terms._checked(yapi.yices_ff_eq_atom(check_id(lhs), check_id(rhs)), 'yices_ff_eq_atom')
 
     @staticmethod
     def ff_neq_atom(lhs, rhs):
-        return Terms._checked(yapi.yices_ff_neq_atom(lhs, rhs), 'yices_ff_neq_atom')
+        return Terms._checked(yapi.yices_ff_neq_atom(check_id(lhs), check_id(rhs)), 'yices_ff_neq_atom')
 
     @staticmethod
     def ff_eq0_atom(term):
-        return Terms._checked(yapi.yices_ff_eq0_atom(term), 'yices_ff_eq0_atom')
+        return Terms._checked(yapi.yices_ff_eq0_atom(check_id(term)), 'yices_ff_eq0_atom')
 
     @staticmethod
     def ff_neq0_atom(term):
-        return Terms._checked(yapi.yices_ff_neq0_atom(term), 'yices_ff_neq0_atom')
+        return Terms._checked(yapi.yices_ff_neq0_atom(check_id(term)), 'yices_ff_neq0_atom')
 
     @staticmethod
     def is_ff(term):
         """Returns True if the term is a finite-field term.
 
-        Raises a YicesException if the library is too old to have yices_type_is_ff
-        (it was added after the 2.8.0 release).
+        Raises a YicesException if the library is too old to have yices_type_is_ff (libyices 2.8.1).
         """
-        return Types.is_ff(Terms.type_of_term(term))
+        return Types.is_ff(Terms.type_of_term(check_id(term)))
 
     @staticmethod
     def ff_const_value(term):
         """Returns the value (in [0, order)) of a finite-field constant, as a Python int."""
         with temp_mpz() as val:
-            if yapi.yices_ff_const_value(term, val) == -1:
+            if yapi.yices_ff_const_value(check_id(term), val) == -1:
                 raise YicesException('yices_ff_const_value')
             return mpz_int(val)
 
@@ -524,7 +523,7 @@ class Terms:
         check_int32(i, 'Terms.ffsum_component: i')
         component = ctypes.c_int32()
         with temp_mpz() as coeff:
-            if yapi.yices_ffsum_component(term, i, coeff, component) == -1:
+            if yapi.yices_ffsum_component(check_id(term), i, coeff, component) == -1:
                 raise YicesException('yices_ffsum_component')
             return (mpz_int(coeff), component.value)
 
