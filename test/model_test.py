@@ -1,6 +1,10 @@
+import ctypes
 import unittest
 
 from fractions import Fraction
+from unittest import mock
+
+import yices_api as yapi
 
 from yices.Config import Config
 from yices.Context import Context
@@ -11,9 +15,10 @@ from yices.Types import Types
 from yices.Terms import Terms
 from yices.Yices import Yices
 from yices.YicesException import YicesException
+from yices.Yvals import Yval
 
 # pylint: disable=E0401
-from .utils import define_const, assert_formula
+from .utils import define_const, assert_formula, needs_gmp
 
 # pylint: disable=W0612
 
@@ -278,6 +283,7 @@ class TestModels(unittest.TestCase):
 
         mdl.dispose()
 
+    @needs_gmp
     def test_finite_field_values(self):
         """Model.get_value must handle finite-field values (YVAL_FINITEFIELD), up to arbitrary precision."""
         import yices_api as yapi   # pylint: disable=C0415
@@ -305,4 +311,423 @@ class TestModels(unittest.TestCase):
         with unittest.mock.patch.object(yapi, 'hasGMP', return_value=False):
             with self.assertRaises(YicesException):
                 mdl.get_value(small)
+        mdl.dispose()
+
+    @needs_gmp
+    def test_finite_field_builders(self):
+        ff_t = Types.ff_type(7)
+        x = define_const('ffx', ff_t)
+        y = define_const('ffy', ff_t)
+        z = define_const('ffz', ff_t)
+        i = define_const('ffi', int_t)
+        mdl = Model()
+        mdl.set_ff(x, 3)
+        self.assertEqual(mdl.get_value(x), 3)
+        self.assertEqual(mdl.get_ff_value(x), (3, 7))
+        mdl.set_ff(y, 7 + 5)                      # reduced modulo the order
+        self.assertEqual(mdl.get_ff_value(y), (5, 7))
+        with self.assertRaises(YicesException):
+            mdl.set_ff(i, 3)
+        with mock.patch.object(yapi, 'hasGMP', return_value=False):
+            with self.assertRaises(YicesException):
+                mdl.set_ff(z, 1)
+            with self.assertRaises(YicesException):
+                mdl.get_ff_value(x)
+        mdl.dispose()
+
+    def test_simple_setters(self):
+        mdl = Model()
+        i = define_const('si', int_t)
+        mdl.set_term(i, Terms.integer(5))
+        self.assertEqual(mdl.get_integer_value(i), 5)
+        r1 = define_const('sr1', real_t)
+        mdl.set_double(r1, 0.5)
+        self.assertEqual(mdl.get_float_value(r1), 0.5)
+        r2 = define_const('sr2', real_t)
+        mdl.set_float(r2, 0.25)
+        self.assertEqual(mdl.get_float_value(r2), 0.25)
+        s = define_const('ss', Types.new_scalar_type(3))
+        mdl.set_scalar(s, 2)
+        self.assertEqual(mdl.get_scalar_value(s), 2)
+        j = define_const('sj', int_t)
+        with self.assertRaises(YicesException):
+            mdl.set_term(j, i)                    # i is not a constant
+        mdl.dispose()
+
+    def test_tuple_builders(self):
+        mdl = Model()
+        a = define_const('ta', int_t)
+        b = define_const('tb', bool_t)
+        mdl.set_integer(a, 3)
+        mdl.set_bool(b, True)
+        ya, yb = mdl.get_yval(a), mdl.get_yval(b)
+        tup = mdl.make_tuple([ya, yb])
+        self.assertEqual(mdl.get_value_from_yval(tup), (3, True))
+        tup_t = Types.new_tuple_type([int_t, bool_t])
+        t = define_const('tt', tup_t)
+        mdl.set_tuple(t, [ya, yb])
+        self.assertEqual(mdl.get_value(t), (3, True))
+        u = define_const('tu', tup_t)
+        mdl.set_yval(u, tup)
+        self.assertEqual(mdl.get_value(u), (3, True))
+        with self.assertRaises(YicesException):
+            mdl.make_tuple([])
+        with self.assertRaises(YicesException):
+            mdl.set_tuple(define_const('tv', tup_t), [])
+        mdl.dispose()
+
+    def test_function_builders(self):
+        mdl = Model()
+        fun_t = Types.new_function_type([int_t], int_t)
+        mapping = mdl.make_mapping([mdl.get_yval(Terms.integer(3))], mdl.get_yval(Terms.integer(10)))
+        default = mdl.get_yval(Terms.integer(0))
+        g = define_const('fg', fun_t)
+        mdl.set_function(g, [mapping], default)
+        h = define_const('fh', fun_t)
+        mdl.set_yval(h, mdl.make_function(fun_t, [mapping], default))
+        for fun in (g, h):
+            self.assertEqual(mdl.get_value(Terms.application(fun, [Terms.integer(3)])), 10)
+            self.assertEqual(mdl.get_value(Terms.application(fun, [Terms.integer(4)])), 0)
+        with self.assertRaises(YicesException):
+            mdl.make_function(int_t, [mapping], default)
+        with self.assertRaises(YicesException):
+            mdl.make_mapping([], default)         # no function type has arity 0
+        # a function given only by its default value is fine
+        k = define_const('fk', fun_t)
+        mdl.set_yval(k, mdl.make_function(fun_t, [], default))
+        self.assertEqual(mdl.get_value(Terms.application(k, [Terms.integer(7)])), 0)
+        mdl.dispose()
+
+    def test_clone_and_project(self):
+        x = define_const('cx', int_t)
+        y = define_const('cy', int_t)
+        w = define_const('cw', int_t)
+        base = Model.population()
+        mdl = Model()
+        mdl.set_integer(x, 3)
+        mdl.set_integer(y, 4)
+        clone = mdl.clone()
+        self.assertEqual(Model.population(), base + 2)
+        self.assertEqual(clone.get_integer_value(x), 3)
+        clone.set_integer(w, 9)                   # the clone is independent of its source
+        self.assertIn(w, clone.collect_defined_terms())
+        self.assertNotIn(w, mdl.collect_defined_terms())
+        proj = mdl.project([x])
+        self.assertEqual(Model.population(), base + 3)
+        self.assertEqual(proj.get_integer_value(x), 3)
+        self.assertNotIn(y, proj.collect_defined_terms())
+        with self.assertRaises(YicesException):
+            mdl.project([Terms.integer(1)])       # not an uninterpreted term
+        self.assertEqual(Model.population(), base + 3)   # a failed call creates no model
+        for model in (proj, clone, mdl):
+            model.dispose()
+        self.assertEqual(Model.population(), base)
+
+    def test_export_value(self):
+        a = define_const('ea', int_t)
+        b = define_const('eb', bool_t)
+        src = Model()
+        src.set_integer(a, 3)
+        src.set_bool(b, True)
+        tup = src.make_tuple([src.get_yval(a), src.get_yval(b)])
+        dst = Model()
+        exported = src.export_value(dst, tup)
+        self.assertEqual(dst.get_value_from_yval(exported), (3, True))
+        src.dispose()
+        dst.dispose()
+
+    def test_zero_division_functions(self):
+        # The setters must be used before any evaluation in the model, which makes the default
+        # (constant-zero) interpretations explicit: so the descriptors come from set variables.
+        five, zero = Terms.integer(5), Terms.integer(0)
+        real_fun_t = Types.new_function_type([real_t], real_t)
+        int_fun_t = Types.new_function_type([int_t], int_t)
+        for name, fun_t, var_t, division, value in (
+                ('rdiv', real_fun_t, real_t, Terms.division(five, zero), 42),
+                ('idiv', int_fun_t, int_t, Terms.idiv(five, zero), 7),
+                ('mod', int_fun_t, int_t, Terms.imod(five, zero), 9)):
+            mdl = Model()
+            x = define_const('z' + name, var_t)
+            mdl.set_integer(x, value)
+            fun = mdl.make_function(fun_t, [], mdl.get_yval(x))       # (op a 0) = value for every a
+            getattr(mdl, 'set_zero_' + name + '_function')(fun)
+            for getter in ('get_zero_rdiv_function', 'get_zero_idiv_function', 'get_zero_mod_function'):
+                self.assertEqual(getattr(mdl, getter)().node_tag, Yval.FUNCTION)
+            self.assertTrue(mdl.formula_true_in_model(Terms.arith_eq_atom(division, Terms.integer(value))))
+            with self.assertRaises(YicesException):                  # the interpretation is now explicit
+                getattr(mdl, 'set_zero_' + name + '_function')(fun)
+            mdl.dispose()
+        mdl = Model()
+        a = define_const('zbad', int_t)
+        mdl.set_integer(a, 1)
+        with self.assertRaises(YicesException):                      # not a function value
+            mdl.set_zero_idiv_function(mdl.get_yval(a))
+        mdl.dispose()
+
+    def test_implicant_cubes(self):
+        x = define_const('qx', real_t)
+        mdl = Model()
+        mdl.set_integer(x, 3)
+        atom = Terms.arith_gt_atom(x, Terms.integer(1))
+        cubes = mdl.implicant_cubes_for_formula(atom, 2)
+        self.assertTrue(cubes)
+        for cube in cubes:
+            self.assertTrue(cube)
+            for literal in cube:
+                self.assertTrue(mdl.formula_true_in_model(literal))
+        self.assertEqual(mdl.implicant_cubes_for_formula(atom, 1), [mdl.implicant_for_formula(atom)])
+        self.assertTrue(mdl.implicant_cubes_for_formulas([atom], 0))
+        # a disjunction with two true disjuncts has two cubes (separated by NULL_TERM in the C vector),
+        # unless max_cubes caps it
+        y = define_const('qy', real_t)
+        mdl.set_integer(y, 3)
+        either = Terms.yor([atom, Terms.arith_gt_atom(y, Terms.integer(2))])
+        for max_cubes, count in ((0, 2), (2, 2), (5, 2), (1, 1)):
+            cubes = mdl.implicant_cubes_for_formula(either, max_cubes)
+            self.assertEqual(len(cubes), count, max_cubes)
+            for cube in cubes:
+                self.assertTrue(cube)
+                for literal in cube:
+                    self.assertTrue(mdl.formula_true_in_model(literal))
+        self.assertEqual(len(mdl.implicant_cubes_for_formulas([either], 0)), 2)
+        with self.assertRaises(YicesException):
+            mdl.implicant_cubes_for_formula(Terms.arith_lt_atom(x, Terms.integer(1)), 1)   # false in the model
+        mdl.dispose()
+
+    def test_generalize_with_budget(self):
+        x = define_const('gx', real_t)
+        y = define_const('gy', real_t)
+        mdl = Model()
+        mdl.set_integer(x, 3)
+        mdl.set_integer(y, 1)
+        # exists y. 0 < y < x  is  x > 0: eliminating y has to leave a constraint on x
+        lower = Terms.arith_gt_atom(y, Terms.zero())
+        upper = Terms.arith_lt_atom(y, x)
+        formula = Terms.yand([lower, upper])
+        for mode in (Model.GEN_DEFAULT, Model.GEN_BY_SUBST, Model.GEN_BY_PROJ, Model.GEN_BY_PROJ_WIDE):
+            single = mdl.generalize_model_with_budget(formula, [y], mode, 4)
+            array = mdl.generalize_model_array_with_budget([lower, upper], [y], mode, 4)
+            self.assertTrue(single, mode)
+            self.assertTrue(array, mode)
+            for literal in single + array:
+                self.assertTrue(mdl.formula_true_in_model(literal))
+        # the budget is ignored outside GEN_BY_PROJ_WIDE
+        self.assertEqual(mdl.generalize_model_with_budget(formula, [y], Model.GEN_BY_SUBST, 4),
+                         mdl.generalize_model(formula, [y], Model.GEN_BY_SUBST))
+        self.assertEqual(mdl.generalize_model_array_with_budget([lower, upper], [y], Model.GEN_BY_SUBST, 4),
+                         mdl.generalize_model_array([lower, upper], [y], Model.GEN_BY_SUBST))
+        mdl.dispose()
+
+    def test_integer_arguments_are_range_checked(self):
+        # ctypes wraps out-of-range ints around to fit the C type: a negative cap or budget
+        # would become about 4 billion, and 2**32 + 1 a scalar index of 1
+        x = define_const('rx', real_t)
+        s = define_const('rs', Types.new_scalar_type(3))
+        mdl = Model()
+        mdl.set_integer(x, 3)
+        atom = Terms.arith_gt_atom(x, Terms.integer(1))
+        for bad in (-1, 2**32):
+            with self.assertRaises(YicesException):
+                mdl.implicant_cubes_for_formula(atom, bad)
+            with self.assertRaises(YicesException):
+                mdl.implicant_cubes_for_formulas([atom], bad)
+            with self.assertRaises(YicesException):
+                mdl.generalize_model_with_budget(atom, [x], Model.GEN_BY_PROJ_WIDE, bad)
+            with self.assertRaises(YicesException):
+                mdl.generalize_model_array_with_budget([atom], [x], Model.GEN_BY_PROJ_WIDE, bad)
+        for bad in (2**31, 2**32 + 1, -2**31 - 1):
+            with self.assertRaises(YicesException):
+                mdl.set_scalar(s, bad)
+        mdl.set_scalar(s, 1)
+        self.assertEqual(mdl.get_scalar_value(s), 1)
+        mdl.dispose()
+
+    def test_budget_changes_the_wide_projection(self):
+        x = define_const('bx', real_t)
+        y = define_const('by', real_t)
+        mdl = Model()
+        mdl.set_integer(x, 10)
+        mdl.set_integer(y, 1)
+        # exists y. one of three ranges of y, each of which projects to a different cube over x
+        ranges = [Terms.yand([Terms.arith_gt_atom(y, Terms.integer(-k)),
+                              Terms.arith_lt_atom(y, Terms.add(x, Terms.integer(j)))])
+                  for j, k in ((0, 0), (1, 5), (2, 9))]
+        formula = Terms.yor(ranges)
+        wide = Model.GEN_BY_PROJ_WIDE
+        one = mdl.generalize_model_with_budget(formula, [y], wide, 1)
+        three = mdl.generalize_model_with_budget(formula, [y], wide, 3)
+        unbounded = mdl.generalize_model_with_budget(formula, [y], wide, 0)
+        self.assertNotEqual(one, three)           # a budget of one cube gives a narrower result
+        self.assertEqual(three, unbounded)        # three cubes are all there is
+        self.assertEqual(mdl.generalize_model_array_with_budget([formula], [y], wide, 1), one)
+        for literal in one + three:
+            self.assertTrue(mdl.formula_true_in_model(literal))
+        mdl.dispose()
+
+    @needs_gmp
+    def test_ids_do_not_wrap_around(self):
+        """ctypes would wrap 2**32 + id around to id, and the method would act on the term or type id."""
+        x = define_const('wx', real_t)
+        fun_t = Types.new_function_type([int_t], int_t)
+        # the terms that are set by a call that would work, if the id was not refused
+        ux = define_const('wux', real_t)
+        uff = define_const('wuff', Types.ff_type(7))
+        usc = define_const('wusc', Types.new_scalar_type(3))
+        utup = define_const('wutup', Types.new_tuple_type([int_t]))
+        uf = define_const('wuf', fun_t)
+        mdl = Model()
+        mdl.set_integer(x, 3)
+        atom = Terms.arith_gt_atom(x, Terms.integer(1))
+        yv = mdl.get_yval(x)
+        yv_int = mdl.get_yval(define_const('wint', int_t, '(+ 1 1)'))
+        wide = Model.GEN_BY_PROJ_WIDE
+
+        def w(ident):
+            return ident + 2**32
+        calls = [lambda: mdl.set_ff(w(uff), 1),
+                 lambda: mdl.set_term(w(ux), Terms.integer(1)), lambda: mdl.set_term(ux, w(Terms.integer(1))),
+                 lambda: mdl.set_double(w(ux), 1.5), lambda: mdl.set_float(w(ux), 1.5),
+                 lambda: mdl.set_scalar(w(usc), 0),
+                 lambda: mdl.get_yval(w(x)), lambda: mdl.set_yval(w(ux), yv),
+                 lambda: mdl.set_tuple(w(utup), [yv_int]), lambda: mdl.set_function(w(uf), [], yv_int),
+                 lambda: mdl.make_function(w(fun_t), [], yv_int),
+                 lambda: mdl.get_ff_value(w(uff)),
+                 lambda: mdl.project([w(x)]),
+                 lambda: mdl.implicant_cubes_for_formula(w(atom), 1),
+                 lambda: mdl.implicant_cubes_for_formulas([w(atom)], 1),
+                 lambda: mdl.generalize_model_with_budget(w(atom), [x], wide, 1),
+                 lambda: mdl.generalize_model_with_budget(atom, [w(x)], wide, 1),
+                 lambda: mdl.generalize_model_with_budget(atom, [x], w(wide), 1),
+                 lambda: mdl.generalize_model_array_with_budget([w(atom)], [x], wide, 1),
+                 lambda: mdl.generalize_model_array_with_budget([atom], [w(x)], wide, 1),
+                 lambda: mdl.generalize_model_array_with_budget([atom], [x], w(wide), 1)]
+        for i, call in enumerate(calls):
+            with self.assertRaises(YicesException, msg='call {0}'.format(i)):
+                call()
+        # a value of the wrong Python type is a TypeError, whatever the method
+        for call in (lambda: mdl.set_scalar(usc, 1.0), lambda: mdl.get_yval(1.5), lambda: mdl.project(['x']),
+                     lambda: mdl.generalize_model_with_budget(atom, [x], 1.5, 1)):
+            with self.assertRaises(TypeError):
+                call()
+        mdl.dispose()
+
+    def test_implicant_cubes_need_a_cap(self):
+        """The default used to be no cap at all, and 16 clauses (a or b) made it run for minutes."""
+        x = define_const('ncx', real_t)
+        mdl = Model()
+        mdl.set_integer(x, 3)
+        atom = Terms.arith_gt_atom(x, Terms.integer(1))
+        with self.assertRaises(TypeError):
+            mdl.implicant_cubes_for_formula(atom)
+        with self.assertRaises(TypeError):
+            mdl.implicant_cubes_for_formulas([atom])
+        mdl.dispose()
+
+    def test_empty_tuples_are_refused(self):
+        tup = define_const('etup', Types.new_tuple_type([int_t]))
+        mdl = Model()
+        with self.assertRaises(YicesException):
+            mdl.set_tuple(tup, [])
+        with self.assertRaises(YicesException):
+            mdl.make_tuple([])
+        mdl.dispose()
+
+    def test_set_float_rounds_to_single_precision(self):
+        x = define_const('sfx', real_t)
+        y = define_const('sfy', real_t)
+        mdl = Model()
+        mdl.set_float(x, 0.1)
+        mdl.set_double(y, 0.1)
+        single = Fraction(ctypes.c_float(0.1).value)
+        self.assertNotEqual(single, Fraction(0.1))
+        self.assertEqual(mdl.get_value(x), single)
+        self.assertEqual(mdl.get_value(y), Fraction(0.1))
+        mdl.dispose()
+
+    def test_zero_division_getters_return_their_own_function(self):
+        """Each getter returns the function that its setter was given: the values of x / 0, x div 0, x mod 0."""
+        real_fun_t = Types.new_function_type([real_t], real_t)
+        int_fun_t = Types.new_function_type([int_t], int_t)
+        mdl = Model()
+        for name, fun_t, var_t, value in (('rdiv', real_fun_t, real_t, 42), ('idiv', int_fun_t, int_t, 7),
+                                          ('mod', int_fun_t, int_t, 9)):
+            x = define_const('zg' + name, var_t)
+            mdl.set_integer(x, value)
+            getattr(mdl, 'set_zero_' + name + '_function')(mdl.make_function(fun_t, [], mdl.get_yval(x)))
+        for name, value in (('rdiv', 42), ('idiv', 7), ('mod', 9)):
+            fun = mdl.get_value_from_function_yval(getattr(mdl, 'get_zero_' + name + '_function')())
+            self.assertEqual(fun(5), value, name)
+        mdl.dispose()
+
+    def test_export_value_gives_the_value_in_the_destination(self):
+        """The descriptor that export_value returns is a descriptor of the destination model."""
+        a = define_const('xva', int_t)
+        b = define_const('xvb', int_t)
+        c = define_const('xvc', int_t)
+        src = Model()
+        src.set_integer(a, 5)
+        dst = Model()
+        dst.set_integer(b, 100)          # the nodes of dst are not the nodes of src
+        dst.set_integer(c, 200)
+        exported = src.export_value(dst, src.get_yval(a))
+        self.assertEqual(dst.get_value_from_yval(exported), 5)
+        src.dispose()
+        dst.dispose()
+
+    @needs_gmp
+    def test_finite_field_atoms_are_evaluated(self):
+        """The atoms say what they mean: equality, disequality, and the same with zero."""
+        ff_t = Types.ff_type(7)
+        x, y, z, w = (define_const(name, ff_t) for name in ('fax', 'fay', 'faz', 'faw'))
+        mdl = Model()
+        for term, val in ((x, 3), (y, 3), (z, 4), (w, 0)):
+            mdl.set_ff(term, val)
+        self.assertTrue(mdl.formula_true_in_model(Terms.ff_eq_atom(x, y)))
+        self.assertFalse(mdl.formula_true_in_model(Terms.ff_eq_atom(x, z)))
+        self.assertFalse(mdl.formula_true_in_model(Terms.ff_neq_atom(x, y)))
+        self.assertTrue(mdl.formula_true_in_model(Terms.ff_neq_atom(x, z)))
+        self.assertTrue(mdl.formula_true_in_model(Terms.ff_eq0_atom(w)))
+        self.assertFalse(mdl.formula_true_in_model(Terms.ff_eq0_atom(x)))
+        self.assertFalse(mdl.formula_true_in_model(Terms.ff_neq0_atom(w)))
+        self.assertTrue(mdl.formula_true_in_model(Terms.ff_neq0_atom(x)))
+        mdl.dispose()
+
+    def test_non_finite_floats_are_refused(self):
+        # the library divides by zero, and the process dies, on inf and nan
+        r = define_const('nf', real_t)
+        mdl = Model()
+        for bad in (float('inf'), float('-inf'), float('nan'), 10**400):
+            with self.assertRaises(YicesException):
+                mdl.set_double(r, bad)
+            with self.assertRaises(YicesException):
+                mdl.set_float(r, bad)
+        with self.assertRaises(YicesException):
+            mdl.set_float(r, 1e39)                # finite as a double, infinite as a float
+        mdl.set_double(r, 1e39)                   # a finite double is fine
+        mdl.dispose()
+
+    def test_node_descriptors_are_checked(self):
+        # the library is given a NULL pointer for None, and the process dies
+        i = define_const('ni', int_t)
+        fun_t = Types.new_function_type([int_t], int_t)
+        g = define_const('ng', fun_t)
+        mdl = Model()
+        dst = Model()
+        yv = mdl.get_yval(Terms.integer(3))
+        for call in (lambda: mdl.set_yval(i, None),
+                     lambda: mdl.set_yval(i, 5),
+                     lambda: mdl.make_tuple([None]),
+                     lambda: mdl.make_mapping([yv], None),
+                     lambda: mdl.make_mapping([None], yv),
+                     lambda: mdl.make_function(fun_t, [], None),
+                     lambda: mdl.make_function(fun_t, [None], yv),
+                     lambda: mdl.set_function(g, [], None),
+                     lambda: mdl.set_tuple(i, [None]),
+                     lambda: mdl.export_value(dst, None),
+                     lambda: mdl.set_zero_rdiv_function(None),
+                     lambda: mdl.set_zero_idiv_function(None),
+                     lambda: mdl.set_zero_mod_function(None)):
+            with self.assertRaises(YicesException):
+                call()
+        dst.dispose()
         mdl.dispose()

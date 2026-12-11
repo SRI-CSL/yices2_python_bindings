@@ -9,14 +9,57 @@ to explore this DAG and get the values of tuples or functions.
 """
 
 import ctypes
+import math
 
 from fractions import Fraction
 
 import yices_api as yapi
 
+from ._argcheck import check_id, check_ids, check_int32, check_uint32
+from ._mpz import mpz_int, temp_mpz
 from .Yvals import Yval
 from .YicesException import YicesException
 from .Yices import Yices
+
+
+def _check_yval(yval):
+    """Returns yval if it is a node descriptor (yapi.yval_t), raises a YicesException otherwise.
+
+    The library would be given a NULL pointer for None, and crash.
+    """
+    if not isinstance(yval, yapi.yval_t):
+        raise YicesException(msg='expected a node descriptor (a yapi.yval_t), got {0!r}\n'.format(yval))
+    return yval
+
+
+def _yval_array(yvals):
+    """Makes a C array of node descriptors (yapi.yval_t) from a python sequence."""
+    return (yapi.yval_t * len(yvals))(*[_check_yval(yval) for yval in yvals])
+
+
+def _is_finite(value, ctype):
+    """True if the number value is still finite once converted to the C floating point type ctype."""
+    try:
+        return math.isfinite(ctype(value).value)
+    except OverflowError:
+        return False
+
+
+def _collect_terms(termv):
+    """Returns the content of the term vector termv as a python list."""
+    return [termv.data[i] for i in range(termv.size)]
+
+
+def _split_cubes(literals):
+    """Splits the literals returned by yices_implicant_cubes_* at the NULL_TERM (-1) separators, into a list of cubes."""
+    cubes = [[]]
+    for literal in literals:
+        if literal == -1:
+            cubes.append([])
+        else:
+            cubes[-1].append(literal)
+    return cubes
+
 
 class Model:
 
@@ -157,6 +200,194 @@ class Model:
         if errcode == -1:
             raise YicesException('yices_model_set_bv_from_array')
 
+    # new in 2.8.0
+    def set_ff(self, term, value):
+        """set the value of a finite-field term (a Python int, which is reduced modulo the order of the field)."""
+        with temp_mpz(value) as val:
+            errcode = yapi.yices_model_set_ff_mpz(self.model, check_id(term), val)
+            if errcode == -1:
+                raise YicesException('yices_model_set_ff_mpz')
+
+    # new in 2.7.0
+    def set_term(self, var, value):
+        """set the value of the uninterpreted term var to the constant term value."""
+        errcode = yapi.yices_model_set_term(self.model, check_id(var), check_id(value))
+        if errcode == -1:
+            raise YicesException('yices_model_set_term')
+
+    # new in 2.7.0
+    def set_double(self, term, value):
+        """set the value of a real term from a Python float, which must be finite (the library crashes on inf and nan)."""
+        if not _is_finite(value, ctypes.c_double):
+            raise YicesException(msg='Model.set_double: value must be a finite float, got {0!r}\n'.format(value))
+        errcode = yapi.yices_model_set_double(self.model, check_id(term), value)
+        if errcode == -1:
+            raise YicesException('yices_model_set_double')
+
+    # new in 2.7.0
+    def set_float(self, term, value):
+        """set the value of a real term from a Python float, rounded to single precision, which must stay finite."""
+        if not _is_finite(value, ctypes.c_float):
+            raise YicesException(msg='Model.set_float: value must be a float that is finite in single precision, got {0!r}\n'.format(value))
+        errcode = yapi.yices_model_set_float(self.model, check_id(term), value)
+        if errcode == -1:
+            raise YicesException('yices_model_set_float')
+
+    # new in 2.7.0
+    def set_scalar(self, term, index):
+        """set the value of a term of scalar or uninterpreted type to the constant with the given index."""
+        errcode = yapi.yices_model_set_scalar(self.model, check_id(term), check_int32(index, 'Model.set_scalar: index'))
+        if errcode == -1:
+            raise YicesException('yices_model_set_scalar')
+
+    # Values that are not atoms (tuples, mappings, functions) are described by node descriptors
+    # (yapi.yval_t), which are only meaningful for the model that produced them.
+
+    def get_yval(self, term):
+        """Returns the node descriptor (a yapi.yval_t) of the value of the term in the model."""
+        yval = yapi.yval_t()
+        errcode = yapi.yices_get_value(self.model, check_id(term), yval)
+        if errcode == -1:
+            raise YicesException('yices_get_value')
+        return yval
+
+    # new in 2.7.0
+    def set_yval(self, term, yval):
+        """set the value of the uninterpreted term to the value described by the node descriptor yval."""
+        errcode = yapi.yices_model_set_yval(self.model, check_id(term), _check_yval(yval))
+        if errcode == -1:
+            raise YicesException('yices_model_set_yval')
+
+    # new in 2.8.0
+    def make_tuple(self, yvals):
+        """Returns the node descriptor of the tuple whose components are described by the list of node descriptors yvals."""
+        if len(yvals) == 0:
+            raise YicesException(msg='Model.make_tuple: yvals must not be empty\n')
+        tup = yapi.yval_t()
+        errcode = yapi.yices_model_make_tuple(self.model, len(yvals), _yval_array(yvals), tup)
+        if errcode == -1:
+            raise YicesException('yices_model_make_tuple')
+        return tup
+
+    # new in 2.8.0
+    def set_tuple(self, term, yvals):
+        """set the value of a tuple term to the tuple whose components are described by the list of node descriptors yvals."""
+        if len(yvals) == 0:
+            raise YicesException(msg='Model.set_tuple: yvals must not be empty\n')
+        errcode = yapi.yices_model_set_tuple(self.model, check_id(term), len(yvals), _yval_array(yvals))
+        if errcode == -1:
+            raise YicesException('yices_model_set_tuple')
+
+    # new in 2.8.0
+    def make_mapping(self, args, value):
+        """Returns the node descriptor of the mapping [args -> value] (both given as node descriptors)."""
+        if len(args) == 0:
+            # the library accepts this, but no function type has arity 0
+            raise YicesException(msg='Model.make_mapping: args must not be empty\n')
+        mapping = yapi.yval_t()
+        errcode = yapi.yices_model_make_mapping(self.model, len(args), _yval_array(args), _check_yval(value), mapping)
+        if errcode == -1:
+            raise YicesException('yices_model_make_mapping')
+        return mapping
+
+    # new in 2.8.0
+    def make_function(self, fun_type, mappings, default):
+        """Returns the node descriptor of a function of type fun_type, given by a list of mappings and a default value."""
+        fun = yapi.yval_t()
+        errcode = yapi.yices_model_make_function(self.model, check_id(fun_type), len(mappings), _yval_array(mappings),
+                                                 _check_yval(default), fun)
+        if errcode == -1:
+            raise YicesException('yices_model_make_function')
+        return fun
+
+    # new in 2.8.0
+    def set_function(self, term, mappings, default):
+        """set the value of a function term, given by a list of mappings and a default value (node descriptors)."""
+        errcode = yapi.yices_model_set_function(self.model, check_id(term), len(mappings), _yval_array(mappings), _check_yval(default))
+        if errcode == -1:
+            raise YicesException('yices_model_set_function')
+
+    # new in 2.8.0
+    def get_ff_value(self, term):
+        """Returns the value of a finite-field term as the pair (value, order) of Python ints."""
+        with temp_mpz() as val, temp_mpz() as order:
+            errcode = yapi.yices_get_ff_value(self.model, check_id(term), val, order)
+            if errcode == -1:
+                raise YicesException('yices_get_ff_value')
+            return (mpz_int(val), mpz_int(order))
+
+    # new in 2.8.0
+    def clone(self):
+        """Returns a copy of the model. As for every Model, the caller must dispose of it."""
+        model = yapi.yices_model_clone(self.model)
+        if model is None:
+            raise YicesException('yices_model_clone')
+        return Model(model)
+
+    # new in 2.8.0
+    def project(self, terms):
+        """Returns a new model that has the values of this model for the given uninterpreted terms only."""
+        model = yapi.yices_model_project(self.model, len(terms), yapi.make_term_array(check_ids(terms)))
+        if model is None:
+            raise YicesException('yices_model_project')
+        return Model(model)
+
+    # new in 2.8.0
+    def export_value(self, dst, yval):
+        """Copies the value described by yval (a node descriptor of this model) into the Model dst.
+
+        Returns the node descriptor of the copy, which is only meaningful for dst.
+        """
+        exported = yapi.yval_t()
+        errcode = yapi.yices_model_export_value(self.model, dst.model, _check_yval(yval), exported)
+        if errcode == -1:
+            raise YicesException('yices_model_export_value')
+        return exported
+
+    # The model's interpretation of division by zero is a function value (a node descriptor).
+    # The setters must be used before any evaluation in the model, because the first evaluation
+    # makes the default (constant-zero) interpretations explicit, and they can only be set once.
+
+    def _get_zero_function(self, getter, name):
+        fun = yapi.yval_t()
+        if getter(self.model, fun) == -1:
+            raise YicesException(name)
+        return fun
+
+    def _set_zero_function(self, setter, name, fun):
+        if setter(self.model, _check_yval(fun)) == -1:
+            raise YicesException(name)
+
+    # new in 2.8.0
+    def get_zero_rdiv_function(self):
+        """Returns the node descriptor of the function that interprets division by zero for reals."""
+        return self._get_zero_function(yapi.yices_model_get_zero_rdiv_function, 'yices_model_get_zero_rdiv_function')
+
+    # new in 2.8.0
+    def get_zero_idiv_function(self):
+        """Returns the node descriptor of the function that interprets integer division by zero."""
+        return self._get_zero_function(yapi.yices_model_get_zero_idiv_function, 'yices_model_get_zero_idiv_function')
+
+    # new in 2.8.0
+    def get_zero_mod_function(self):
+        """Returns the node descriptor of the function that interprets modulo by zero."""
+        return self._get_zero_function(yapi.yices_model_get_zero_mod_function, 'yices_model_get_zero_mod_function')
+
+    # new in 2.8.0
+    def set_zero_rdiv_function(self, fun):
+        """Sets the interpretation of division by zero for reals to the function value fun (type real -> real)."""
+        self._set_zero_function(yapi.yices_model_set_zero_rdiv_function, 'yices_model_set_zero_rdiv_function', fun)
+
+    # new in 2.8.0
+    def set_zero_idiv_function(self, fun):
+        """Sets the interpretation of integer division by zero to the function value fun (type int -> int)."""
+        self._set_zero_function(yapi.yices_model_set_zero_idiv_function, 'yices_model_set_zero_idiv_function', fun)
+
+    # new in 2.8.0
+    def set_zero_mod_function(self, fun):
+        """Sets the interpretation of modulo by zero to the function value fun (type int -> int)."""
+        self._set_zero_function(yapi.yices_model_set_zero_mod_function, 'yices_model_set_zero_mod_function', fun)
+
     def formula_true_in_model(self, term):
         return yapi.yices_formula_true_in_model(self.model, term) == 1
         #return Yices.formula_true_in_model(self.model, term) == 1
@@ -188,15 +419,13 @@ class Model:
 
     def get_value_from_ff_yval(self, yval):
         """Returns the value of a finite-field node as a Python int in the range [0, order)."""
-        if not yapi.hasGMP():
-            # yices_new_mpz returns None without GMP, and the library would be given NULL
-            raise YicesException(msg='Model.get_value_from_ff_yval: finite-field values need the GMP library, which is not available\n')
-        val = yapi.yices_new_mpz()
-        order = yapi.yices_new_mpz()
-        errcode = yapi.yices_val_get_ff(self.model, yval, val, order)
-        if errcode == -1:
-            raise YicesException('yices_val_get_ff')
-        return yapi.yices_get_mpz_int(val)
+        # temp_mpz raises a YicesException without GMP (the library would be given NULL mpz values)
+        # and clears the two mpz objects, which this method used to leak
+        with temp_mpz() as val, temp_mpz() as order:
+            errcode = yapi.yices_val_get_ff(self.model, yval, val, order)
+            if errcode == -1:
+                raise YicesException('yices_val_get_ff')
+            return mpz_int(val)
 
     def get_value_from_bool_yval(self, yval):
         value = ctypes.c_int32()
@@ -378,6 +607,82 @@ class Model:
             retval.append(termv.data[i])
         yapi.yices_delete_term_vector(termv)
         return retval
+
+    # new in 2.8.0
+    def implicant_cubes_for_formula(self, term, max_cubes):
+        """Returns up to max_cubes implicant cubes of the formula, as a list of lists of literals.
+
+        Each cube is true in the model and implies the formula. Raises a YicesException if the formula is not true.
+        max_cubes has no default, and 0 means no cap: the number of cubes can be exponential in the size
+        of the formula (16 disjunctions of two atoms make 65536 cubes), so a cap should be a decision.
+        """
+        check_uint32(max_cubes, 'Model.implicant_cubes_for_formula: max_cubes')
+        termv = yapi.term_vector_t()
+        yapi.yices_init_term_vector(termv)
+        try:
+            if yapi.yices_implicant_cubes_for_formula(self.model, check_id(term), max_cubes, termv) == -1:
+                raise YicesException('yices_implicant_cubes_for_formula')
+            return _split_cubes(_collect_terms(termv))
+        finally:
+            yapi.yices_delete_term_vector(termv)
+
+    # new in 2.8.0
+    def implicant_cubes_for_formulas(self, term_array, max_cubes):
+        """Same as implicant_cubes_for_formula for the conjunction of the formulas in term_array."""
+        check_uint32(max_cubes, 'Model.implicant_cubes_for_formulas: max_cubes')
+        tarray = yapi.make_term_array(check_ids(term_array))
+        termv = yapi.term_vector_t()
+        yapi.yices_init_term_vector(termv)
+        try:
+            if yapi.yices_implicant_cubes_for_formulas(self.model, len(term_array), tarray, max_cubes, termv) == -1:
+                raise YicesException('yices_implicant_cubes_for_formulas')
+            return _split_cubes(_collect_terms(termv))
+        finally:
+            yapi.yices_delete_term_vector(termv)
+
+    # new in 2.8.0
+    def generalize_model_with_budget(self, term, elim_array, mode, cube_budget):
+        """Same as generalize_model, with a budget on the number of cubes.
+
+        The budget is used by Model.GEN_BY_PROJ_WIDE only; the library treats any mode that it does not
+        know as Model.GEN_DEFAULT, and ignores the budget then.
+        """
+        check_uint32(cube_budget, 'Model.generalize_model_with_budget: cube_budget')
+        var_array = yapi.make_term_array(check_ids(elim_array))
+        termv = yapi.term_vector_t()
+        yapi.yices_init_term_vector(termv)
+        try:
+            errcode = yapi.yices_generalize_model_with_budget(self.model, check_id(term), len(elim_array), var_array,
+                                                              check_int32(mode, 'Model.generalize_model_with_budget: mode'),
+                                                              cube_budget, termv)
+            if errcode == -1:
+                raise YicesException('yices_generalize_model_with_budget')
+            return _collect_terms(termv)
+        finally:
+            yapi.yices_delete_term_vector(termv)
+
+    # new in 2.8.0
+    def generalize_model_array_with_budget(self, term_array, elim_array, mode, cube_budget):
+        """Same as generalize_model_array, with a budget on the number of cubes.
+
+        The budget is used by Model.GEN_BY_PROJ_WIDE only; the library treats any mode that it does not
+        know as Model.GEN_DEFAULT, and ignores the budget then.
+        """
+        check_uint32(cube_budget, 'Model.generalize_model_array_with_budget: cube_budget')
+        tarray = yapi.make_term_array(check_ids(term_array))
+        var_array = yapi.make_term_array(check_ids(elim_array))
+        termv = yapi.term_vector_t()
+        yapi.yices_init_term_vector(termv)
+        try:
+            errcode = yapi.yices_generalize_model_array_with_budget(self.model, len(term_array), tarray,
+                                                                    len(elim_array), var_array,
+                                                                    check_int32(mode, 'Model.generalize_model_array_with_budget: mode'),
+                                                                    cube_budget, termv)
+            if errcode == -1:
+                raise YicesException('yices_generalize_model_array_with_budget')
+            return _collect_terms(termv)
+        finally:
+            yapi.yices_delete_term_vector(termv)
 
     # new in 2.6.2
     # term support
