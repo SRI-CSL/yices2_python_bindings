@@ -110,6 +110,7 @@ def yices_python_info_main():
 # 1.1.4    -  2.6.2    -  07/10/2020     -  Profiling stuff                                    #
 # 1.1.5    -  2.6.4    -  12/06/2021     -  new 2.6.4 API routines                             #
 # 1.1.6    -  2.6.5    -  12/16/2024     -  new 2.6.5 API routines                             #
+# 1.2.0    -  2.8.0    -  12/10/2026     -  new 2.7.0/2.8.0 API routines, fixes                #
 ################################################################################################
 
 #
@@ -117,7 +118,7 @@ def yices_python_info_main():
 # while the bindings are moving so fast we should keep them separate.
 #
 #
-yices_python_version = '1.1.6'
+yices_python_version = '1.2.0'
 
 #
 # 1.0.1 needs yices_has_mcsat
