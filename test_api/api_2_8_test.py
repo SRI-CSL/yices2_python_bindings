@@ -96,6 +96,29 @@ class TestGmpHelpers(unittest.TestCase):
         yapi.yices_set_mpq(q, '2', '6')
         self.assertEqual(yapi.yices_term_to_string(yapi.yices_mpq(q), 80, 1, 0), '1/3')
 
+    def test_none_is_refused_by_every_gmp_function(self):
+        """Without GMP, yices_new_mpz returns None: the library used to be given a NULL mpz and crash."""
+        import re   # pylint: disable=C0415
+        with open(yapi.__file__) as f:
+            source = f.read()
+        # every binding whose argtypes include an mpz_t or an mpq_t
+        found = [m.group(1) for m in re.finditer(r'libyices\.(yices_\w+)\.argtypes\s*=\s*\[([^\]]*)\]', source)
+                 if re.search(r'POINTER\((mpz_t|mpq_t)\)', m.group(2))]
+        self.assertGreaterEqual(len(found), 22)
+        self.assertEqual(sorted(set(found) - set(yapi._GMP_OBJECT_FUNCTIONS)), [],   # pylint: disable=W0212
+                         'a new mpz/mpq binding must be added to _GMP_OBJECT_FUNCTIONS')
+        for name in found:
+            if not hasattr(yapi.libyices, name):
+                continue    # not in this version of the library
+            function = getattr(yapi.libyices, name)
+            with self.assertRaises(yapi.YicesAPIException, msg=name):
+                function(*([None] * len(function.argtypes)))
+        # the wrappers refuse None too
+        with self.assertRaises(yapi.YicesAPIException):
+            yapi.yices_mpz(None)
+        with self.assertRaises(yapi.YicesAPIException):
+            yapi.yices_get_mpz_value(0, 0, None)
+
     def test_invalid_strings(self):
         for bad in ('', ' ', 'x', '12x'):
             with self.assertRaises(TypeError, msg=bad):

@@ -6322,3 +6322,41 @@ def yices_set_mpq(vmpq, num, den):
         raise TypeError('set_mpq: num and den should both be strings or integers')
     libgmp.__gmpq_canonicalize(byref(vmpq))
     return True
+
+
+#
+# The library functions that take an mpz_t or an mpq_t.
+#
+# Without GMP, yices_new_mpz and yices_new_mpq return None. ctypes passes None
+# for a pointer argument as NULL, and the library then crashes (SIGSEGV) as soon as it reads
+# or writes the NULL object. None is never a valid argument of these functions, so it is
+# refused here with an exception. This must stay at the end of the module, after all the
+# argtypes/restype of these functions have been set.
+#
+_GMP_OBJECT_FUNCTIONS = (
+    'yices_mpz', 'yices_mpq', 'yices_poly_mpz', 'yices_poly_mpq', 'yices_bvconst_mpz',
+    'yices_rational_const_value', 'yices_sum_component',
+    'yices_model_set_mpz', 'yices_model_set_mpq', 'yices_model_set_bv_mpz',
+    'yices_get_mpz_value', 'yices_get_mpq_value', 'yices_val_get_mpz', 'yices_val_get_mpq',
+    'yices_ff_type', 'yices_ff_type_order', 'yices_ff_const', 'yices_ff_const_value',
+    'yices_ffsum_component', 'yices_get_ff_value', 'yices_val_get_ff', 'yices_model_set_ff_mpz',
+)
+
+def _refuse_none_arguments(name, function):
+    """Returns a function that raises YicesAPIException if one of its arguments is None, and calls function otherwise."""
+    def guarded(*args):
+        if any(arg is None for arg in args):
+            raise YicesAPIException(
+                '{0}: an argument is None. mpz and mpq objects are created by yices_new_mpz and '
+                'yices_new_mpq, which need the GMP library (GMP is {1})'.format(
+                    name, 'available' if hasGMP() else 'NOT available'))
+        return function(*args)
+    guarded.__name__ = name
+    guarded.argtypes = function.argtypes
+    guarded.restype = function.restype
+    return guarded
+
+for _gmp_function_name in _GMP_OBJECT_FUNCTIONS:
+    if hasattr(libyices, _gmp_function_name):  # yices_ff_type_order is not in a 2.8.0 library
+        setattr(libyices, _gmp_function_name,
+                _refuse_none_arguments(_gmp_function_name, getattr(libyices, _gmp_function_name)))
