@@ -25,6 +25,22 @@ def _yval_array(yvals):
     return (yapi.yval_t * len(yvals))(*yvals)
 
 
+def _collect_terms(termv):
+    """Returns the content of the term vector termv as a python list."""
+    return [termv.data[i] for i in range(termv.size)]
+
+
+def _split_cubes(literals):
+    """Splits the literals returned by yices_implicant_cubes_* at the NULL_TERM (-1) separators, into a list of cubes."""
+    cubes = [[]]
+    for literal in literals:
+        if literal == -1:
+            cubes.append([])
+        else:
+            cubes[-1].append(literal)
+    return cubes
+
+
 class Model:
 
     GEN_DEFAULT    = yapi.YICES_GEN_DEFAULT
@@ -275,6 +291,78 @@ class Model:
                 raise YicesException('yices_get_ff_value')
             return (mpz_int(val), mpz_int(order))
 
+    # new in 2.8.0
+    def clone(self):
+        """Returns a copy of the model. As for every Model, the caller must dispose of it."""
+        model = yapi.yices_model_clone(self.model)
+        if model is None:
+            raise YicesException('yices_model_clone')
+        return Model(model)
+
+    # new in 2.8.0
+    def project(self, terms):
+        """Returns a new model that has the values of this model for the given uninterpreted terms only."""
+        model = yapi.yices_model_project(self.model, len(terms), yapi.make_term_array(terms))
+        if model is None:
+            raise YicesException('yices_model_project')
+        return Model(model)
+
+    # new in 2.8.0
+    def export_value(self, dst, yval):
+        """Copies the value described by yval (a node descriptor of this model) into the Model dst.
+
+        Returns the node descriptor of the copy, which is only meaningful for dst.
+        """
+        exported = yapi.yval_t()
+        errcode = yapi.yices_model_export_value(self.model, dst.model, yval, exported)
+        if errcode == -1:
+            raise YicesException('yices_model_export_value')
+        return exported
+
+    # The model's interpretation of division by zero is a function value (a node descriptor).
+    # The setters must be used before any evaluation in the model, because the first evaluation
+    # makes the default (constant-zero) interpretations explicit, and they can only be set once.
+
+    def _get_zero_function(self, getter, name):
+        fun = yapi.yval_t()
+        if getter(self.model, fun) == -1:
+            raise YicesException(name)
+        return fun
+
+    def _set_zero_function(self, setter, name, fun):
+        if setter(self.model, fun) == -1:
+            raise YicesException(name)
+
+    # new in 2.8.0
+    def get_zero_rdiv_function(self):
+        """Returns the node descriptor of the function that interprets division by zero for reals."""
+        return self._get_zero_function(yapi.yices_model_get_zero_rdiv_function, 'yices_model_get_zero_rdiv_function')
+
+    # new in 2.8.0
+    def get_zero_idiv_function(self):
+        """Returns the node descriptor of the function that interprets integer division by zero."""
+        return self._get_zero_function(yapi.yices_model_get_zero_idiv_function, 'yices_model_get_zero_idiv_function')
+
+    # new in 2.8.0
+    def get_zero_mod_function(self):
+        """Returns the node descriptor of the function that interprets modulo by zero."""
+        return self._get_zero_function(yapi.yices_model_get_zero_mod_function, 'yices_model_get_zero_mod_function')
+
+    # new in 2.8.0
+    def set_zero_rdiv_function(self, fun):
+        """Sets the interpretation of division by zero for reals to the function value fun (type real -> real)."""
+        self._set_zero_function(yapi.yices_model_set_zero_rdiv_function, 'yices_model_set_zero_rdiv_function', fun)
+
+    # new in 2.8.0
+    def set_zero_idiv_function(self, fun):
+        """Sets the interpretation of integer division by zero to the function value fun (type int -> int)."""
+        self._set_zero_function(yapi.yices_model_set_zero_idiv_function, 'yices_model_set_zero_idiv_function', fun)
+
+    # new in 2.8.0
+    def set_zero_mod_function(self, fun):
+        """Sets the interpretation of modulo by zero to the function value fun (type int -> int)."""
+        self._set_zero_function(yapi.yices_model_set_zero_mod_function, 'yices_model_set_zero_mod_function', fun)
+
     def formula_true_in_model(self, term):
         return yapi.yices_formula_true_in_model(self.model, term) == 1
         #return Yices.formula_true_in_model(self.model, term) == 1
@@ -494,6 +582,65 @@ class Model:
             retval.append(termv.data[i])
         yapi.yices_delete_term_vector(termv)
         return retval
+
+    # new in 2.8.0
+    def implicant_cubes_for_formula(self, term, max_cubes=0):
+        """Returns up to max_cubes (0 means no cap) implicant cubes of the formula, as a list of lists of literals.
+
+        Each cube is true in the model and implies the formula. Raises a YicesException if the formula is not true.
+        """
+        termv = yapi.term_vector_t()
+        yapi.yices_init_term_vector(termv)
+        try:
+            if yapi.yices_implicant_cubes_for_formula(self.model, term, max_cubes, termv) == -1:
+                raise YicesException('yices_implicant_cubes_for_formula')
+            return _split_cubes(_collect_terms(termv))
+        finally:
+            yapi.yices_delete_term_vector(termv)
+
+    # new in 2.8.0
+    def implicant_cubes_for_formulas(self, term_array, max_cubes=0):
+        """Same as implicant_cubes_for_formula for the conjunction of the formulas in term_array."""
+        tarray = yapi.make_term_array(term_array)
+        termv = yapi.term_vector_t()
+        yapi.yices_init_term_vector(termv)
+        try:
+            if yapi.yices_implicant_cubes_for_formulas(self.model, len(term_array), tarray, max_cubes, termv) == -1:
+                raise YicesException('yices_implicant_cubes_for_formulas')
+            return _split_cubes(_collect_terms(termv))
+        finally:
+            yapi.yices_delete_term_vector(termv)
+
+    # new in 2.8.0
+    def generalize_model_with_budget(self, term, elim_array, mode, cube_budget):
+        """Same as generalize_model, with a budget on the number of cubes (used by Model.GEN_BY_PROJ_WIDE only)."""
+        var_array = yapi.make_term_array(elim_array)
+        termv = yapi.term_vector_t()
+        yapi.yices_init_term_vector(termv)
+        try:
+            errcode = yapi.yices_generalize_model_with_budget(self.model, term, len(elim_array), var_array,
+                                                              mode, cube_budget, termv)
+            if errcode == -1:
+                raise YicesException('yices_generalize_model_with_budget')
+            return _collect_terms(termv)
+        finally:
+            yapi.yices_delete_term_vector(termv)
+
+    # new in 2.8.0
+    def generalize_model_array_with_budget(self, term_array, elim_array, mode, cube_budget):
+        """Same as generalize_model_array, with a budget on the number of cubes (used by Model.GEN_BY_PROJ_WIDE only)."""
+        tarray = yapi.make_term_array(term_array)
+        var_array = yapi.make_term_array(elim_array)
+        termv = yapi.term_vector_t()
+        yapi.yices_init_term_vector(termv)
+        try:
+            errcode = yapi.yices_generalize_model_array_with_budget(self.model, len(term_array), tarray,
+                                                                    len(elim_array), var_array, mode, cube_budget, termv)
+            if errcode == -1:
+                raise YicesException('yices_generalize_model_array_with_budget')
+            return _collect_terms(termv)
+        finally:
+            yapi.yices_delete_term_vector(termv)
 
     # new in 2.6.2
     # term support
