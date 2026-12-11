@@ -1,52 +1,12 @@
-import functools
-import os
-import subprocess
-import sys
-import unittest
-
-import yices_api as yapi
-
 from yices.Types import Types
 from yices.Terms import Terms
 from yices.YicesException import YicesException
 
-
-# The finite-field tests skip, instead of failing, where the library cannot support them.
-needs_gmp = unittest.skipUnless(yapi.hasGMP(), 'needs the GMP library')
-needs_ff_queries = unittest.skipUnless(
-    hasattr(yapi.libyices, 'yices_type_is_ff') and hasattr(yapi.libyices, 'yices_ff_type_order'),
-    'needs a libyices with yices_type_is_ff and yices_ff_type_order (added after the 2.8.0 release)')
-
-
-# Deletes a type constructor twice; a libyices with the type macro fixes of SRI-CSL/yices2#758
-# reports INVALID_MACRO the second time, an older one may crash (hence the subprocess).
-_MACRO_FIX_PROBE = '''
-import yices_api as y
-y.yices_init()
-c = y.yices_type_constructor('probe_c', 1)
-y.yices_delete_type_macro(c)
-y.yices_clear_error()
-y.yices_delete_type_macro(c)
-print('FIXED' if y.yices_error_code() == y.INVALID_MACRO else 'OLD')
-'''
-
-
-@functools.lru_cache(maxsize=None)
-def library_has_macro_fix():
-    """True if the loaded libyices survives and reports bad type macro ids (the fixes of yices2#758).
-
-    The environment variable YICES_TEST_MACROS=1 (resp. 0) forces the answer to True (resp. False).
-    """
-    forced = os.environ.get('YICES_TEST_MACROS')
-    if forced in ('0', '1'):
-        return forced == '1'
-    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    try:
-        done = subprocess.run([sys.executable, '-c', _MACRO_FIX_PROBE], cwd=root,
-                              capture_output=True, text=True, timeout=60, check=False)
-    except subprocess.TimeoutExpired:
-        return False
-    return done.returncode == 0 and 'FIXED' in done.stdout
+# What the library can do, and the decorators that skip the tests that need more (see test_api/capabilities.py).
+# The tests import these names from here.
+# pylint: disable=W0611
+from test_api.capabilities import (needs_gmp, needs_ff_queries, needs_ff_reduction, needs_mcsat,
+                                   library_has_macro_fix, library_reduces_ff, skip_unless_macro_fix)
 
 
 def isstr(s):

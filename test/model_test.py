@@ -18,7 +18,7 @@ from yices.YicesException import YicesException
 from yices.Yvals import Yval
 
 # pylint: disable=E0401
-from .utils import define_const, assert_formula, needs_gmp
+from .utils import define_const, assert_formula, needs_ff_reduction, needs_gmp
 
 # pylint: disable=W0612
 
@@ -301,16 +301,34 @@ class TestModels(unittest.TestCase):
         self.assertEqual(yapi.yices_model_set_ff_mpz(mdl.model, big, yapi.yices_new_mpz(str(big_val))), 0)
         self.assertEqual(mdl.get_value(small), 7)
         self.assertEqual(mdl.get_value(big), big_val)
-        # values are reduced modulo the order
-        wrapped = define_const('ff_wrapped', ff_t)
-        self.assertEqual(yapi.yices_model_set_ff_mpz(mdl.model, wrapped, yapi.yices_new_mpz(str(order + 5))), 0)
-        self.assertEqual(mdl.get_value(wrapped), 5)
 
         # without GMP this must be an exception: the library used to be called with NULL mpz values (crash)
         import unittest.mock   # pylint: disable=C0415
         with unittest.mock.patch.object(yapi, 'hasGMP', return_value=False):
             with self.assertRaises(YicesException):
                 mdl.get_value(small)
+        mdl.dispose()
+
+    @needs_gmp
+    @needs_ff_reduction
+    def test_finite_field_values_are_reduced(self):
+        """A value that is not below the order is reduced modulo it; libyices 2.8.0 keeps it as it is."""
+        import yices_api as yapi   # pylint: disable=C0415
+        order = 2**127 - 1
+        ff_t = yapi.yices_ff_type(yapi.yices_new_mpz(str(order)))
+        wrapped = define_const('ff_wrapped', ff_t)
+        mdl = Model()
+        self.assertEqual(yapi.yices_model_set_ff_mpz(mdl.model, wrapped, yapi.yices_new_mpz(str(order + 5))), 0)
+        self.assertEqual(mdl.get_value(wrapped), 5)
+        mdl.dispose()
+
+    @needs_gmp
+    @needs_ff_reduction
+    def test_set_ff_reduces_modulo_the_order(self):
+        x = define_const('ffr', Types.ff_type(7))
+        mdl = Model()
+        mdl.set_ff(x, 7 + 5)
+        self.assertEqual(mdl.get_ff_value(x), (5, 7))
         mdl.dispose()
 
     @needs_gmp
@@ -324,7 +342,7 @@ class TestModels(unittest.TestCase):
         mdl.set_ff(x, 3)
         self.assertEqual(mdl.get_value(x), 3)
         self.assertEqual(mdl.get_ff_value(x), (3, 7))
-        mdl.set_ff(y, 7 + 5)                      # reduced modulo the order
+        mdl.set_ff(y, 5)
         self.assertEqual(mdl.get_ff_value(y), (5, 7))
         with self.assertRaises(YicesException):
             mdl.set_ff(i, 3)

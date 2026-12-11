@@ -9,6 +9,9 @@ from yices.Terms import Terms
 from yices.YicesException import YicesException
 from yices.Yices import Yices
 
+# pylint: disable=E0401
+from .utils import needs_mcsat
+
 # pylint: disable=R0914
 # pylint: disable=W0612
 
@@ -76,6 +79,7 @@ class TestContext(unittest.TestCase):
         ctx.dispose()
 
     # pylint: disable=C0103
+    @needs_mcsat   # QF_NIA is solved by MCSAT
     def test_timeout(self):
         cfg = Config()
         cfg.default_config_for_logic('QF_NIA')
