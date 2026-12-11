@@ -469,6 +469,9 @@ class Terms:
 
     @staticmethod
     def ff_power(term, exponent):
+        """Returns term raised to the power exponent, an int in [0, 2**32) (the library's limit)."""
+        if not 0 <= exponent < 2**32:
+            raise YicesException(msg='Terms.ff_power: the exponent must be in [0, 2**32), got {0!r}\n'.format(exponent))
         return Terms._checked(yapi.yices_ff_power(term, exponent), 'yices_ff_power')
 
     @staticmethod

@@ -501,3 +501,43 @@ class TestModels(unittest.TestCase):
         self.assertEqual(mdl.generalize_model_array_with_budget([lower, upper], [y], Model.GEN_BY_SUBST, 4),
                          mdl.generalize_model_array([lower, upper], [y], Model.GEN_BY_SUBST))
         mdl.dispose()
+
+    def test_non_finite_floats_are_refused(self):
+        # the library divides by zero, and the process dies, on inf and nan
+        r = define_const('nf', real_t)
+        mdl = Model()
+        for bad in (float('inf'), float('-inf'), float('nan'), 10**400):
+            with self.assertRaises(YicesException):
+                mdl.set_double(r, bad)
+            with self.assertRaises(YicesException):
+                mdl.set_float(r, bad)
+        with self.assertRaises(YicesException):
+            mdl.set_float(r, 1e39)                # finite as a double, infinite as a float
+        mdl.set_double(r, 1e39)                   # a finite double is fine
+        mdl.dispose()
+
+    def test_node_descriptors_are_checked(self):
+        # the library is given a NULL pointer for None, and the process dies
+        i = define_const('ni', int_t)
+        fun_t = Types.new_function_type([int_t], int_t)
+        g = define_const('ng', fun_t)
+        mdl = Model()
+        dst = Model()
+        yv = mdl.get_yval(Terms.integer(3))
+        for call in (lambda: mdl.set_yval(i, None),
+                     lambda: mdl.set_yval(i, 5),
+                     lambda: mdl.make_tuple([None]),
+                     lambda: mdl.make_mapping([yv], None),
+                     lambda: mdl.make_mapping([None], yv),
+                     lambda: mdl.make_function(fun_t, [], None),
+                     lambda: mdl.make_function(fun_t, [None], yv),
+                     lambda: mdl.set_function(g, [], None),
+                     lambda: mdl.set_tuple(i, [None]),
+                     lambda: mdl.export_value(dst, None),
+                     lambda: mdl.set_zero_rdiv_function(None),
+                     lambda: mdl.set_zero_idiv_function(None),
+                     lambda: mdl.set_zero_mod_function(None)):
+            with self.assertRaises(YicesException):
+                call()
+        dst.dispose()
+        mdl.dispose()

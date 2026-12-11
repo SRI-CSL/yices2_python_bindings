@@ -9,6 +9,7 @@ to explore this DAG and get the values of tuples or functions.
 """
 
 import ctypes
+import math
 
 from fractions import Fraction
 
@@ -20,9 +21,27 @@ from .YicesException import YicesException
 from .Yices import Yices
 
 
+def _check_yval(yval):
+    """Returns yval if it is a node descriptor (yapi.yval_t), raises a YicesException otherwise.
+
+    The library would be given a NULL pointer for None, and crash.
+    """
+    if not isinstance(yval, yapi.yval_t):
+        raise YicesException(msg='expected a node descriptor (a yapi.yval_t), got {0!r}\n'.format(yval))
+    return yval
+
+
 def _yval_array(yvals):
     """Makes a C array of node descriptors (yapi.yval_t) from a python sequence."""
-    return (yapi.yval_t * len(yvals))(*yvals)
+    return (yapi.yval_t * len(yvals))(*[_check_yval(yval) for yval in yvals])
+
+
+def _is_finite(value, ctype):
+    """True if the number value is still finite once converted to the C floating point type ctype."""
+    try:
+        return math.isfinite(ctype(value).value)
+    except OverflowError:
+        return False
 
 
 def _collect_terms(termv):
@@ -197,14 +216,18 @@ class Model:
 
     # new in 2.7.0
     def set_double(self, term, value):
-        """set the value of a real term from a Python float."""
+        """set the value of a real term from a Python float, which must be finite (the library crashes on inf and nan)."""
+        if not _is_finite(value, ctypes.c_double):
+            raise YicesException(msg='Model.set_double: value must be a finite float, got {0!r}\n'.format(value))
         errcode = yapi.yices_model_set_double(self.model, term, value)
         if errcode == -1:
             raise YicesException('yices_model_set_double')
 
     # new in 2.7.0
     def set_float(self, term, value):
-        """set the value of a real term from a Python float, rounded to single precision."""
+        """set the value of a real term from a Python float, rounded to single precision, which must stay finite."""
+        if not _is_finite(value, ctypes.c_float):
+            raise YicesException(msg='Model.set_float: value must be a float that is finite in single precision, got {0!r}\n'.format(value))
         errcode = yapi.yices_model_set_float(self.model, term, value)
         if errcode == -1:
             raise YicesException('yices_model_set_float')
@@ -230,7 +253,7 @@ class Model:
     # new in 2.7.0
     def set_yval(self, term, yval):
         """set the value of the uninterpreted term to the value described by the node descriptor yval."""
-        errcode = yapi.yices_model_set_yval(self.model, term, yval)
+        errcode = yapi.yices_model_set_yval(self.model, term, _check_yval(yval))
         if errcode == -1:
             raise YicesException('yices_model_set_yval')
 
@@ -261,7 +284,7 @@ class Model:
             # the library accepts this, but no function type has arity 0
             raise YicesException(msg='Model.make_mapping: args must not be empty\n')
         mapping = yapi.yval_t()
-        errcode = yapi.yices_model_make_mapping(self.model, len(args), _yval_array(args), value, mapping)
+        errcode = yapi.yices_model_make_mapping(self.model, len(args), _yval_array(args), _check_yval(value), mapping)
         if errcode == -1:
             raise YicesException('yices_model_make_mapping')
         return mapping
@@ -270,7 +293,8 @@ class Model:
     def make_function(self, fun_type, mappings, default):
         """Returns the node descriptor of a function of type fun_type, given by a list of mappings and a default value."""
         fun = yapi.yval_t()
-        errcode = yapi.yices_model_make_function(self.model, fun_type, len(mappings), _yval_array(mappings), default, fun)
+        errcode = yapi.yices_model_make_function(self.model, fun_type, len(mappings), _yval_array(mappings),
+                                                 _check_yval(default), fun)
         if errcode == -1:
             raise YicesException('yices_model_make_function')
         return fun
@@ -278,7 +302,7 @@ class Model:
     # new in 2.8.0
     def set_function(self, term, mappings, default):
         """set the value of a function term, given by a list of mappings and a default value (node descriptors)."""
-        errcode = yapi.yices_model_set_function(self.model, term, len(mappings), _yval_array(mappings), default)
+        errcode = yapi.yices_model_set_function(self.model, term, len(mappings), _yval_array(mappings), _check_yval(default))
         if errcode == -1:
             raise YicesException('yices_model_set_function')
 
@@ -314,7 +338,7 @@ class Model:
         Returns the node descriptor of the copy, which is only meaningful for dst.
         """
         exported = yapi.yval_t()
-        errcode = yapi.yices_model_export_value(self.model, dst.model, yval, exported)
+        errcode = yapi.yices_model_export_value(self.model, dst.model, _check_yval(yval), exported)
         if errcode == -1:
             raise YicesException('yices_model_export_value')
         return exported
@@ -330,7 +354,7 @@ class Model:
         return fun
 
     def _set_zero_function(self, setter, name, fun):
-        if setter(self.model, fun) == -1:
+        if setter(self.model, _check_yval(fun)) == -1:
             raise YicesException(name)
 
     # new in 2.8.0

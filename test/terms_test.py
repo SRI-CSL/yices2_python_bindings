@@ -328,6 +328,16 @@ class TestTerms(unittest.TestCase):
             with self.assertRaises(YicesException):
                 bad()
 
+    def test_finite_field_power_exponent(self):
+        # the exponent is a C uint32: larger or negative values must not wrap around silently
+        x = Terms.new_uninterpreted_term(Types.ff_type(7))
+        # (the library has a lower limit on the degree and reports 2**32 - 1 as an error too)
+        for bad in (2**32 - 1, 2**32, 2**32 + 2, 2**40, -1):
+            with self.assertRaises(YicesException):
+                Terms.ff_power(x, bad)
+        self.assertGreaterEqual(Terms.ff_power(x, 10**6), 0)
+        self.assertEqual(Terms.ff_const_value(Terms.ff_power(x, 0)), 1)
+
     def test_finite_field_terms_without_gmp(self):
         c3 = Terms.ff_const(3, 7)
         with mock.patch.object(yapi, 'hasGMP', return_value=False):
