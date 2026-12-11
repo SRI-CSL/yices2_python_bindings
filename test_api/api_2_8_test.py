@@ -186,6 +186,39 @@ class TestEnumConstants(unittest.TestCase):
         self.assertEqual(yapi.YICES_ARITH_FF_SUM, yapi.YICES_FF_SUM)
         self.assertEqual(yapi.yices_term_constructor(yapi.yices_ff_mul(x, y)), yapi.YICES_POWER_PRODUCT)
 
+    def test_error_codes(self):
+        """The error_code_t constants match the codes that the library reports."""
+        self.assertEqual(yapi.yices_error_code(), yapi.YICES_NO_ERROR)
+
+        def code_of(result):
+            self.assertEqual(result, -1)
+            code = yapi.yices_error_code()
+            yapi.yices_clear_error()
+            return code
+
+        self.assertEqual(code_of(yapi.yices_new_uninterpreted_term(-5)), yapi.INVALID_TYPE)
+        self.assertEqual(code_of(yapi.yices_add(yapi.yices_true(), yapi.yices_int32(1))), yapi.ARITHTERM_REQUIRED)
+        self.assertEqual(code_of(yapi.yices_arith_eq_atom(yapi.yices_true(), yapi.yices_int32(1))), yapi.ARITHTERM_REQUIRED)
+        self.assertEqual(code_of(yapi.yices_ff_type(yapi.yices_new_mpz(8))), yapi.INVALID_FFSIZE)
+        self.assertEqual(code_of(yapi.yices_term_num_children(-3)), yapi.INVALID_TERM)
+        yapi.yices_delete_type_macro(12345)
+        self.assertEqual(yapi.yices_error_code(), yapi.INVALID_MACRO)
+        yapi.yices_clear_error()
+        self.assertEqual(code_of(yapi.yices_parse_term('(+ 1')), yapi.SYNTAX_ERROR)
+        self.assertEqual(code_of(yapi.yices_parse_term('undefined_name')), yapi.UNDEFINED_TERM_NAME)
+
+    def test_error_codes_are_distinct_and_complete(self):
+        """128 error codes in the C header; the values are spread in groups, but they never collide."""
+        import re   # pylint: disable=C0415
+        with open(yapi.__file__) as f:
+            source = f.read()
+        # the constants are the 'NAME = <number>' lines of the error_code_t section
+        section = source[source.index('#error_code_t'):source.index('# From yices.h')]
+        names = re.findall(r'^([A-Z][A-Z0-9_]*) = \d+', section, re.M)
+        values = [getattr(yapi, n) for n in names]
+        self.assertEqual(len(values), len(set(values)), 'two error constants have the same value')
+        self.assertEqual(len(set(values)), 128)
+
     def test_constructor_error_is_negative(self):
         """term_constructor_t is signed: an error is YICES_CONSTRUCTOR_ERROR (-1), not 4294967295."""
         self.assertEqual(yapi.YICES_CONSTRUCTOR_ERROR, -1)
