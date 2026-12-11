@@ -9,6 +9,9 @@ from yices._mpz import mpz_int, temp_mpz
 from yices.Yices import Yices
 from yices.YicesException import YicesException
 
+# pylint: disable=E0401
+from .utils import needs_gmp
+
 
 class TestMpz(unittest.TestCase):
 
@@ -18,11 +21,13 @@ class TestMpz(unittest.TestCase):
     def tearDown(self):
         Yices.exit()
 
+    @needs_gmp
     def test_roundtrip(self):
         for v in (0, 1, -1, 7, 2**63, -2**63 - 1, 2**200):
             with temp_mpz(v) as z:
                 self.assertEqual(mpz_int(z), v)
 
+    @needs_gmp
     def test_cleared_once(self):
         with mock.patch.object(_mpz, '_clear', wraps=_mpz._clear) as clear:
             with temp_mpz(5):

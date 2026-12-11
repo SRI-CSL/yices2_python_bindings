@@ -17,7 +17,7 @@ from yices.YicesException import YicesException
 from yices.Yvals import Yval
 
 # pylint: disable=E0401
-from .utils import define_const, assert_formula
+from .utils import define_const, assert_formula, needs_gmp
 
 # pylint: disable=W0612
 
@@ -282,6 +282,7 @@ class TestModels(unittest.TestCase):
 
         mdl.dispose()
 
+    @needs_gmp
     def test_finite_field_values(self):
         """Model.get_value must handle finite-field values (YVAL_FINITEFIELD), up to arbitrary precision."""
         import yices_api as yapi   # pylint: disable=C0415
@@ -311,6 +312,7 @@ class TestModels(unittest.TestCase):
                 mdl.get_value(small)
         mdl.dispose()
 
+    @needs_gmp
     def test_finite_field_builders(self):
         ff_t = Types.ff_type(7)
         x = define_const('ffx', ff_t)
@@ -474,6 +476,19 @@ class TestModels(unittest.TestCase):
                 self.assertTrue(mdl.formula_true_in_model(literal))
         self.assertEqual(mdl.implicant_cubes_for_formula(atom, 1), [mdl.implicant_for_formula(atom)])
         self.assertTrue(mdl.implicant_cubes_for_formulas([atom], 0))
+        # a disjunction with two true disjuncts has two cubes (separated by NULL_TERM in the C vector),
+        # unless max_cubes caps it
+        y = define_const('qy', real_t)
+        mdl.set_integer(y, 3)
+        either = Terms.yor([atom, Terms.arith_gt_atom(y, Terms.integer(2))])
+        for max_cubes, count in ((0, 2), (2, 2), (5, 2), (1, 1)):
+            cubes = mdl.implicant_cubes_for_formula(either, max_cubes)
+            self.assertEqual(len(cubes), count, max_cubes)
+            for cube in cubes:
+                self.assertTrue(cube)
+                for literal in cube:
+                    self.assertTrue(mdl.formula_true_in_model(literal))
+        self.assertEqual(len(mdl.implicant_cubes_for_formulas([either], 0)), 2)
         with self.assertRaises(YicesException):
             mdl.implicant_cubes_for_formula(Terms.arith_lt_atom(x, Terms.integer(1)), 1)   # false in the model
         mdl.dispose()

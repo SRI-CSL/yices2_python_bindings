@@ -2,10 +2,20 @@ import functools
 import os
 import subprocess
 import sys
+import unittest
+
+import yices_api as yapi
 
 from yices.Types import Types
 from yices.Terms import Terms
 from yices.YicesException import YicesException
+
+
+# The finite-field tests skip, instead of failing, where the library cannot support them.
+needs_gmp = unittest.skipUnless(yapi.hasGMP(), 'needs the GMP library')
+needs_ff_queries = unittest.skipUnless(
+    hasattr(yapi.libyices, 'yices_type_is_ff') and hasattr(yapi.libyices, 'yices_ff_type_order'),
+    'needs a libyices with yices_type_is_ff and yices_ff_type_order (added after the 2.8.0 release)')
 
 
 # Deletes a type constructor twice; a libyices with the type macro fixes of SRI-CSL/yices2#758

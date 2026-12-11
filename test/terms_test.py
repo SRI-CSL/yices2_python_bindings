@@ -10,6 +10,9 @@ from yices.Types import Types
 from yices.Yices import Yices
 from yices.YicesException import YicesException
 
+# pylint: disable=E0401
+from .utils import needs_ff_queries, needs_gmp
+
 # pylint: disable=R0914
 # pylint: disable=W0612
 # pylint: disable=R0915
@@ -278,6 +281,14 @@ class TestTerms(unittest.TestCase):
         self.assertEqual(Terms.proj_index(select2), 2)
         self.assertEqual(Terms.proj_arg(select2), tupconst1)
 
+    @needs_gmp
+    @needs_ff_queries
+    def test_finite_field_is_ff(self):
+        x = Terms.new_uninterpreted_term(Types.ff_type(7))
+        self.assertTrue(Terms.is_ff(x))
+        self.assertFalse(Terms.is_ff(Terms.zero()))
+
+    @needs_gmp
     def test_finite_field_terms(self):
         t7 = Types.ff_type(7)
         t11 = Types.ff_type(11)
@@ -305,8 +316,6 @@ class TestTerms(unittest.TestCase):
         z = Terms.new_uninterpreted_term(t11, 'ffz')
         for atom in (Terms.ff_eq_atom(x, y), Terms.ff_neq_atom(x, y), Terms.ff_eq0_atom(x), Terms.ff_neq0_atom(x)):
             self.assertTrue(Terms.is_bool(atom))
-        self.assertTrue(Terms.is_ff(x))
-        self.assertFalse(Terms.is_ff(Terms.zero()))
 
         # the components of finite-field sums: 2*x + y, and x + 3 (whose constant has no term)
         s = Terms.ff_add(Terms.ff_mul(c2, x), y)
@@ -328,6 +337,7 @@ class TestTerms(unittest.TestCase):
             with self.assertRaises(YicesException):
                 bad()
 
+    @needs_gmp
     def test_finite_field_power_exponent(self):
         # the exponent is a C uint32: larger or negative values must not wrap around silently
         x = Terms.new_uninterpreted_term(Types.ff_type(7))
@@ -338,6 +348,7 @@ class TestTerms(unittest.TestCase):
         self.assertGreaterEqual(Terms.ff_power(x, 10**6), 0)
         self.assertEqual(Terms.ff_const_value(Terms.ff_power(x, 0)), 1)
 
+    @needs_gmp
     def test_finite_field_terms_without_gmp(self):
         c3 = Terms.ff_const(3, 7)
         with mock.patch.object(yapi, 'hasGMP', return_value=False):
@@ -346,6 +357,7 @@ class TestTerms(unittest.TestCase):
             with self.assertRaises(YicesException):
                 Terms.ff_const_value(c3)
 
+    @needs_gmp
     def test_finite_field_terms_with_an_old_library(self):
         x = Terms.new_uninterpreted_term(Types.ff_type(7))
         missing = yapi.YicesAPIException('not available in this version of the Yices library')
