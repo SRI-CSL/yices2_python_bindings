@@ -188,6 +188,9 @@ class Model:
 
     def get_value_from_ff_yval(self, yval):
         """Returns the value of a finite-field node as a Python int in the range [0, order)."""
+        if not yapi.hasGMP():
+            # yices_new_mpz returns None without GMP, and the library would be given NULL
+            raise YicesException(msg='Model.get_value_from_ff_yval: finite-field values need the GMP library, which is not available\n')
         val = yapi.yices_new_mpz()
         order = yapi.yices_new_mpz()
         errcode = yapi.yices_val_get_ff(self.model, yval, val, order)

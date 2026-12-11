@@ -10,6 +10,7 @@ from yices.Status import Status
 from yices.Types import Types
 from yices.Terms import Terms
 from yices.Yices import Yices
+from yices.YicesException import YicesException
 
 # pylint: disable=E0401
 from .utils import define_const, assert_formula
@@ -298,4 +299,10 @@ class TestModels(unittest.TestCase):
         wrapped = define_const('ff_wrapped', ff_t)
         self.assertEqual(yapi.yices_model_set_ff_mpz(mdl.model, wrapped, yapi.yices_new_mpz(str(order + 5))), 0)
         self.assertEqual(mdl.get_value(wrapped), 5)
+
+        # without GMP this must be an exception: the library used to be called with NULL mpz values (crash)
+        import unittest.mock   # pylint: disable=C0415
+        with unittest.mock.patch.object(yapi, 'hasGMP', return_value=False):
+            with self.assertRaises(YicesException):
+                mdl.get_value(small)
         mdl.dispose()
