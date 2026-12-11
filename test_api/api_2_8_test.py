@@ -7,6 +7,8 @@ from ctypes import c_int32, c_uint32, c_double
 
 import yices_api as yapi
 
+from .capabilities import needs_ff_queries, needs_ff_reduction, skip_unless_macro_fix
+
 # pylint: disable=R0914
 # pylint: disable=R0915
 
@@ -201,9 +203,7 @@ class TestEnumConstants(unittest.TestCase):
         self.assertEqual(code_of(yapi.yices_arith_eq_atom(yapi.yices_true(), yapi.yices_int32(1))), yapi.ARITHTERM_REQUIRED)
         self.assertEqual(code_of(yapi.yices_ff_type(yapi.yices_new_mpz(8))), yapi.INVALID_FFSIZE)
         self.assertEqual(code_of(yapi.yices_term_num_children(-3)), yapi.INVALID_TERM)
-        yapi.yices_delete_type_macro(12345)
-        self.assertEqual(yapi.yices_error_code(), yapi.INVALID_MACRO)
-        yapi.yices_clear_error()
+        # N.B. INVALID_MACRO is checked in TestTypeMacros: a library without the macro fixes crashes on it
         self.assertEqual(code_of(yapi.yices_parse_term('(+ 1')), yapi.SYNTAX_ERROR)
         self.assertEqual(code_of(yapi.yices_parse_term('undefined_name')), yapi.UNDEFINED_TERM_NAME)
 
@@ -238,11 +238,20 @@ class TestTypeMacros(unittest.TestCase):
     garbage collector). With an older library, yices_delete_type_macro(<bad id>) crashes
     the process instead of reporting an error."""
 
+    @classmethod
+    def setUpClass(cls):
+        skip_unless_macro_fix()
+
     def setUp(self):
         yapi.yices_init()
 
     def tearDown(self):
         yapi.yices_exit()
+
+    def test_bad_macro_id(self):
+        yapi.yices_delete_type_macro(12345)
+        self.assertEqual(yapi.yices_error_code(), yapi.INVALID_MACRO)
+        yapi.yices_clear_error()
 
     def test_macros(self):
         tv0 = yapi.yices_type_variable(0)
@@ -308,20 +317,26 @@ class TestFiniteFields(unittest.TestCase):
         order = yapi.yices_new_mpz(7)
         ff_t = yapi.yices_ff_type(order)
         self.assertGreaterEqual(ff_t, 0)
-        self.assertEqual(yapi.yices_type_is_ff(ff_t), 1)
-        self.assertEqual(yapi.yices_type_is_ff(yapi.yices_int_type()), 0)
-        got = yapi.yices_new_mpz()
-        self.assertEqual(yapi.yices_ff_type_order(ff_t, got), 0)
-        self.assertEqual(mpz_str(got), '7')
 
         # 7 is a prime, 8 is not
         self.assertEqual(yapi.yices_ff_type(yapi.yices_new_mpz(8)), -1)
         yapi.yices_clear_error()
 
+        got = yapi.yices_new_mpz()
         c10 = yapi.yices_ff_const(yapi.yices_new_mpz(10), order)   # 10 = 3 mod 7
         self.assertGreaterEqual(c10, 0)
         self.assertEqual(yapi.yices_ff_const_value(c10, got), 0)
         self.assertEqual(mpz_str(got), '3')
+
+    @needs_ff_queries
+    def test_type_queries(self):
+        order = yapi.yices_new_mpz(7)
+        ff_t = yapi.yices_ff_type(order)
+        self.assertEqual(yapi.yices_type_is_ff(ff_t), 1)
+        self.assertEqual(yapi.yices_type_is_ff(yapi.yices_int_type()), 0)
+        got = yapi.yices_new_mpz()
+        self.assertEqual(yapi.yices_ff_type_order(ff_t, got), 0)
+        self.assertEqual(mpz_str(got), '7')
 
     def test_arithmetic(self):
         order = yapi.yices_new_mpz(7)
@@ -379,7 +394,7 @@ class TestFiniteFields(unittest.TestCase):
         ff_t = yapi.yices_ff_type(order)
         x = uninterpreted(ff_t, 'ffx')
         mdl = empty_model()
-        self.assertEqual(yapi.yices_model_set_ff_mpz(mdl, x, yapi.yices_new_mpz(12)), 0)  # 12 = 5 mod 7
+        self.assertEqual(yapi.yices_model_set_ff_mpz(mdl, x, yapi.yices_new_mpz(5)), 0)
         val = yapi.yices_new_mpz()
         mod = yapi.yices_new_mpz()
         self.assertEqual(yapi.yices_get_ff_value(mdl, x, val, mod), 0)
@@ -391,6 +406,19 @@ class TestFiniteFields(unittest.TestCase):
         mod2 = yapi.yices_new_mpz()
         self.assertEqual(yapi.yices_val_get_ff(mdl, yv, val2, mod2), 0)
         self.assertEqual((mpz_str(val2), mpz_str(mod2)), ('5', '7'))
+        yapi.yices_free_model(mdl)
+
+    @needs_ff_reduction
+    def test_model_values_are_reduced(self):
+        """A value that is not below the order is reduced modulo it; libyices 2.8.0 keeps it as it is."""
+        ff_t = yapi.yices_ff_type(yapi.yices_new_mpz(7))
+        x = uninterpreted(ff_t, 'ffx')
+        mdl = empty_model()
+        self.assertEqual(yapi.yices_model_set_ff_mpz(mdl, x, yapi.yices_new_mpz(12)), 0)  # 12 = 5 mod 7
+        val = yapi.yices_new_mpz()
+        mod = yapi.yices_new_mpz()
+        self.assertEqual(yapi.yices_get_ff_value(mdl, x, val, mod), 0)
+        self.assertEqual((mpz_str(val), mpz_str(mod)), ('5', '7'))
         yapi.yices_free_model(mdl)
 
 

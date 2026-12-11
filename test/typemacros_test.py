@@ -5,7 +5,7 @@ from yices.Yices import Yices
 from yices.YicesException import YicesException
 
 # pylint: disable=E0401
-from .utils import library_has_macro_fix
+from .utils import skip_unless_macro_fix
 
 
 class TestTypeMacros(unittest.TestCase):
@@ -13,8 +13,7 @@ class TestTypeMacros(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         # checked here, not by a decorator, so that merely importing this module does not run the probe
-        if not library_has_macro_fix():
-            raise unittest.SkipTest('needs a libyices with the type macro fixes of SRI-CSL/yices2#758')
+        skip_unless_macro_fix()
 
     def setUp(self):
         Yices.init()

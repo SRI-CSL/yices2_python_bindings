@@ -11,9 +11,10 @@ from yices.Terms import Terms
 from yices.Yices import Yices
 
 # pylint: disable=E0401
-from .utils import define_const, assert_formula
+from .utils import define_const, assert_formula, needs_mcsat
 
 class TestInterpolationContext(unittest.TestCase):
+    # N.B. interpolation is done by MCSAT, so the tests that interpolate are skipped without it
 
     def setUp(self):
         Yices.init()
@@ -23,6 +24,7 @@ class TestInterpolationContext(unittest.TestCase):
         Yices.exit()
 
 
+    @needs_mcsat
     def test_trivial_ok(self):
         cfg = Config()
         cfg.set_config("solver-type", "mcsat")
@@ -59,6 +61,7 @@ class TestInterpolationContext(unittest.TestCase):
         cfg.dispose()
 
 
+    @needs_mcsat
     def test_model_sat(self):
         cfg = Config()
         cfg.set_config("solver-type", "mcsat")
@@ -97,6 +100,7 @@ class TestInterpolationContext(unittest.TestCase):
         cfg.dispose()
 
 
+    @needs_mcsat
     def test_model_unsat(self):
         cfg = Config()
         cfg.set_config("solver-type", "mcsat")
