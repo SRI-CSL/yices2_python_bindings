@@ -1,6 +1,7 @@
 """ The Types class provides Pythonesque static methods for constructing and manipulating yices' types."""
 import yices_api as yapi
 
+from ._mpz import mpz_int, temp_mpz
 from .YicesException import YicesException
 
 class Types:
@@ -21,6 +22,21 @@ class Types:
         if nbits <= 0:
             raise YicesException(msg="nbits must be positive")
         tau = yapi.yices_bv_type(nbits)
+        if name and not Types.set_name(tau, name):
+            return None
+        return tau
+
+    # new in 2.8.0
+    @staticmethod
+    def ff_type(order, name=None):
+        """Returns the finite-field type whose order (a Python int) is a prime number.
+
+        Raises a YicesException if the order is not a prime, or if the GMP library is not available.
+        """
+        with temp_mpz(order) as order_mpz:
+            tau = yapi.yices_ff_type(order_mpz)
+        if tau == Types.NULL_TYPE:
+            raise YicesException('yices_ff_type')
         if name and not Types.set_name(tau, name):
             return None
         return tau
@@ -153,6 +169,18 @@ class Types:
     def is_bitvector(tau):
         return bool(yapi.yices_type_is_bitvector(tau))
 
+    # new in 2.8.0 (yices_type_is_ff itself was added after the 2.8.0 release of the library)
+    @staticmethod
+    def is_ff(tau):
+        """Returns True if tau is a finite-field type.
+
+        Raises a YicesException if the library is too old to have yices_type_is_ff.
+        """
+        try:
+            return bool(yapi.yices_type_is_ff(tau))
+        except yapi.YicesAPIException as exc:
+            raise YicesException(msg=str(exc)) from exc
+
     @staticmethod
     def is_scalar(tau):
         return bool(yapi.yices_type_is_scalar(tau))
@@ -192,6 +220,23 @@ class Types:
         if retval == 0:
             raise YicesException('yices_scalar_type_card')
         return retval
+
+    # new in 2.8.0 (yices_ff_type_order itself was added after the 2.8.0 release of the library)
+    @staticmethod
+    def ff_type_order(tau):
+        """Returns the order of the finite-field type tau, as a Python int.
+
+        Raises a YicesException if tau is not a finite-field type, or if the library is too old
+        to have yices_ff_type_order.
+        """
+        with temp_mpz() as order:
+            try:
+                errcode = yapi.yices_ff_type_order(tau, order)
+            except yapi.YicesAPIException as exc:
+                raise YicesException(msg=str(exc)) from exc
+            if errcode == -1:
+                raise YicesException('yices_ff_type_order')
+            return mpz_int(order)
 
     @staticmethod
     def num_children(tau):
