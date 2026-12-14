@@ -202,7 +202,8 @@ class Model:
 
     # new in 2.8.0
     def set_ff(self, term, value):
-        """set the value of a finite-field term (a Python int, which is reduced modulo the order of the field)."""
+        """set the value of a finite-field term (a Python int). Versions of libyices after 2.8.0 reduce the value
+        modulo the order of the field. Version 2.8.0 keeps the value as given."""
         with temp_mpz(value) as val:
             errcode = yapi.yices_model_set_ff_mpz(self.model, check_id(term), val)
             if errcode == -1:
