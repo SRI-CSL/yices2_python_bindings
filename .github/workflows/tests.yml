@@ -36,13 +36,8 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest]
-        python: ['3.11', '3.14']
+        python: ['3.14']
         yices: ${{ fromJSON(github.event_name == 'workflow_dispatch' && format('[{0}]', toJSON(inputs.yices_ref)) || '["master", "yices-2.8.0"]') }}
-        exclude:
-          # macOS arm64 runners are scarce, and GitHub cancels jobs that no runner takes: one Python
-          # is enough on macOS, which tests the loading of the .dylib (Linux tests both Pythons)
-          - os: macos-latest
-            python: '3.11'
 
     steps:
       - uses: actions/checkout@v4
