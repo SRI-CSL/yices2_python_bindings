@@ -202,7 +202,8 @@ class Model:
 
     # new in 2.8.0
     def set_ff(self, term, value):
-        """set the value of a finite-field term (a Python int, which is reduced modulo the order of the field)."""
+        """set the value of a finite-field term (a Python int). Versions of libyices after 2.8.0 reduce the value
+        modulo the order of the field. Version 2.8.0 keeps the value as given."""
         with temp_mpz(value) as val:
             errcode = yapi.yices_model_set_ff_mpz(self.model, check_id(term), val)
             if errcode == -1:
@@ -653,7 +654,7 @@ class Model:
         yapi.yices_init_term_vector(termv)
         try:
             errcode = yapi.yices_generalize_model_with_budget(self.model, check_id(term), len(elim_array), var_array,
-                                                              check_int32(mode, 'Model.generalize_model_with_budget: mode'),
+                                                              check_uint32(mode, 'Model.generalize_model_with_budget: mode'),
                                                               cube_budget, termv)
             if errcode == -1:
                 raise YicesException('yices_generalize_model_with_budget')
@@ -676,7 +677,7 @@ class Model:
         try:
             errcode = yapi.yices_generalize_model_array_with_budget(self.model, len(term_array), tarray,
                                                                     len(elim_array), var_array,
-                                                                    check_int32(mode, 'Model.generalize_model_array_with_budget: mode'),
+                                                                    check_uint32(mode, 'Model.generalize_model_array_with_budget: mode'),
                                                                     cube_budget, termv)
             if errcode == -1:
                 raise YicesException('yices_generalize_model_array_with_budget')
