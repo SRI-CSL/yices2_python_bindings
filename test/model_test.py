@@ -306,3 +306,27 @@ class TestModels(unittest.TestCase):
             with self.assertRaises(YicesException):
                 mdl.get_value(small)
         mdl.dispose()
+
+    def test_finite_field_value_releases_gmp_objects(self):
+        """Model.get_value must clear the two mpz objects of a finite-field value, also when the C call fails."""
+        import sys   # pylint: disable=C0415
+        import unittest.mock   # pylint: disable=C0415
+        import yices_api as yapi   # pylint: disable=C0415
+
+        # yices.Model is the class in the yices namespace, so get the module from sys.modules
+        model_module = sys.modules['yices.Model']
+        ff_t = yapi.yices_ff_type(yapi.yices_new_mpz(str(2**127 - 1)))
+        const = define_const('ff_leak', ff_t)
+        mdl = Model()
+        self.assertEqual(yapi.yices_model_set_ff_mpz(mdl.model, const, yapi.yices_new_mpz(7)), 0)
+
+        with unittest.mock.patch.object(model_module, '_clear_mpz', create=True,
+                                        wraps=getattr(model_module, '_clear_mpz', None)) as clear:
+            self.assertEqual(mdl.get_value(const), 7)
+            self.assertEqual(clear.call_count, 2)
+            clear.reset_mock()
+            with unittest.mock.patch.object(yapi, 'yices_val_get_ff', return_value=-1):
+                with self.assertRaises(YicesException):
+                    mdl.get_value(const)
+            self.assertEqual(clear.call_count, 2)
+        mdl.dispose()

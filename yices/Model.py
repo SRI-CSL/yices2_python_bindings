@@ -18,6 +18,10 @@ from .Yvals import Yval
 from .YicesException import YicesException
 from .Yices import Yices
 
+def _clear_mpz(mpz):
+    """Frees the GMP integer created by yices_new_mpz (not a method: __gmpz_clear would be name mangled in a class)."""
+    yapi.libgmp.__gmpz_clear(ctypes.byref(mpz))
+
 class Model:
 
     GEN_DEFAULT    = yapi.YICES_GEN_DEFAULT
@@ -193,10 +197,14 @@ class Model:
             raise YicesException(msg='Model.get_value_from_ff_yval: finite-field values need the GMP library, which is not available\n')
         val = yapi.yices_new_mpz()
         order = yapi.yices_new_mpz()
-        errcode = yapi.yices_val_get_ff(self.model, yval, val, order)
-        if errcode == -1:
-            raise YicesException('yices_val_get_ff')
-        return yapi.yices_get_mpz_int(val)
+        try:
+            errcode = yapi.yices_val_get_ff(self.model, yval, val, order)
+            if errcode == -1:
+                raise YicesException('yices_val_get_ff')
+            return yapi.yices_get_mpz_int(val)
+        finally:
+            _clear_mpz(val)
+            _clear_mpz(order)
 
     def get_value_from_bool_yval(self, yval):
         value = ctypes.c_int32()
