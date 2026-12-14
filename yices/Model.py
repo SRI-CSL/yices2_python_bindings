@@ -653,7 +653,7 @@ class Model:
         yapi.yices_init_term_vector(termv)
         try:
             errcode = yapi.yices_generalize_model_with_budget(self.model, check_id(term), len(elim_array), var_array,
-                                                              check_int32(mode, 'Model.generalize_model_with_budget: mode'),
+                                                              check_uint32(mode, 'Model.generalize_model_with_budget: mode'),
                                                               cube_budget, termv)
             if errcode == -1:
                 raise YicesException('yices_generalize_model_with_budget')
@@ -676,7 +676,7 @@ class Model:
         try:
             errcode = yapi.yices_generalize_model_array_with_budget(self.model, len(term_array), tarray,
                                                                     len(elim_array), var_array,
-                                                                    check_int32(mode, 'Model.generalize_model_array_with_budget: mode'),
+                                                                    check_uint32(mode, 'Model.generalize_model_array_with_budget: mode'),
                                                                     cube_budget, termv)
             if errcode == -1:
                 raise YicesException('yices_generalize_model_array_with_budget')

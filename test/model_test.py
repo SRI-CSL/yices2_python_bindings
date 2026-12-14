@@ -536,6 +536,12 @@ class TestModels(unittest.TestCase):
                 mdl.generalize_model_with_budget(atom, [x], Model.GEN_BY_PROJ_WIDE, bad)
             with self.assertRaises(YicesException):
                 mdl.generalize_model_array_with_budget([atom], [x], Model.GEN_BY_PROJ_WIDE, bad)
+        # the mode is an unsigned C int: -1 would become 2**32 - 1
+        for bad in (-1, 2**32):
+            with self.assertRaises(YicesException):
+                mdl.generalize_model_with_budget(atom, [x], bad, 4)
+            with self.assertRaises(YicesException):
+                mdl.generalize_model_array_with_budget([atom], [x], bad, 4)
         for bad in (2**31, 2**32 + 1, -2**31 - 1):
             with self.assertRaises(YicesException):
                 mdl.set_scalar(s, bad)
