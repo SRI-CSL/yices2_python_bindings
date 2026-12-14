@@ -1,6 +1,8 @@
 """ The Types class provides Pythonesque static methods for constructing and manipulating yices' types."""
 import yices_api as yapi
 
+from ._argcheck import check_id, check_ids, check_name, check_uint32
+from ._mpz import mpz_int, temp_mpz
 from .YicesException import YicesException
 
 class Types:
@@ -21,6 +23,21 @@ class Types:
         if nbits <= 0:
             raise YicesException(msg="nbits must be positive")
         tau = yapi.yices_bv_type(nbits)
+        if name and not Types.set_name(tau, name):
+            return None
+        return tau
+
+    # new in 2.8.0
+    @staticmethod
+    def ff_type(order, name=None):
+        """Returns the finite-field type whose order (a Python int) is a prime number.
+
+        Raises a YicesException if the order is not a prime, or if the GMP library is not available.
+        """
+        with temp_mpz(order) as order_mpz:
+            tau = yapi.yices_ff_type(order_mpz)
+        if tau == Types.NULL_TYPE:
+            raise YicesException('yices_ff_type')
         if name and not Types.set_name(tau, name):
             return None
         return tau
@@ -130,6 +147,85 @@ class Types:
                 raise YicesException('yices_set_term_name')
         return (tau, elements)
 
+    # type macros and constructors
+    #
+    # N.B. a macro id is an int, but it is not a type: it is only meaningful to the
+    # functions below. Macro ids are never reused after delete_type_macro, and the
+    # types instantiated before the deletion remain valid (this needs a libyices
+    # with the fixes of SRI-CSL/yices2#758).
+
+    # new in 2.7.0
+    @staticmethod
+    def type_variable(index):
+        """Returns the type variable with the given index (for use in the body of a type macro)."""
+        tau = yapi.yices_type_variable(check_uint32(index, 'Types.type_variable: index'))
+        if tau == Types.NULL_TYPE:
+            raise YicesException('yices_type_variable')
+        return tau
+
+    # new in 2.7.0
+    @staticmethod
+    def type_constructor(name, arity):
+        """Creates a type constructor with the given name and arity (arity >= 1), and returns its macro id."""
+        macro = yapi.yices_type_constructor(check_name(name, 'Types.type_constructor'),
+                                            check_uint32(arity, 'Types.type_constructor: arity'))
+        if macro == -1:
+            raise YicesException('yices_type_constructor')
+        return macro
+
+    # new in 2.7.0
+    @staticmethod
+    def type_macro(name, tvars, body):
+        """Creates a type macro and returns its macro id.
+
+        - tvars is a non-empty list of distinct type variables (see type_variable)
+        - body is a type, usually built from the type variables
+        """
+        macro = yapi.yices_type_macro(check_name(name, 'Types.type_macro'), len(tvars),
+                                      yapi.make_type_array(check_ids(tvars)), check_id(body))
+        if macro == -1:
+            raise YicesException('yices_type_macro')
+        return macro
+
+    # new in 2.7.0
+    @staticmethod
+    def instance_type(macro, types):
+        """Instantiates the macro or constructor with the given macro id on the list of types."""
+        tau = yapi.yices_instance_type(check_id(macro), len(types), yapi.make_type_array(check_ids(types)))
+        if tau == Types.NULL_TYPE:
+            raise YicesException('yices_instance_type')
+        return tau
+
+    # new in 2.7.0
+    @staticmethod
+    def get_macro_by_name(name):
+        """Returns the macro id of the macro or constructor with the given name, or None if there is none."""
+        macro = yapi.yices_get_macro_by_name(check_name(name, 'Types.get_macro_by_name'))
+        if macro == -1:
+            return None
+        return macro
+
+    # new in 2.7.0
+    @staticmethod
+    def delete_type_macro(macro):
+        """Deletes the macro or constructor with the given macro id; its name no longer refers to it.
+
+        Raises a YicesException if the id is not valid (for instance if it was already deleted).
+        N.B. the library reports this only through its error state, so any error pending from an
+        earlier call is cleared first.
+        """
+        macro = check_id(macro, 'Types.delete_type_macro: macro')
+        yapi.yices_clear_error()
+        yapi.yices_delete_type_macro(macro)
+        if yapi.yices_error_code() != yapi.YICES_NO_ERROR:
+            raise YicesException('yices_delete_type_macro')
+
+    # new in 2.7.0
+    @staticmethod
+    def remove_type_macro_name(name):
+        """Removes the name of a macro or constructor, which stays usable through its macro id (no-op for an unknown name)."""
+        yapi.yices_remove_type_macro_name(check_name(name, 'Types.remove_type_macro_name'))
+
 
     # recognizers
 
@@ -152,6 +248,19 @@ class Types:
     @staticmethod
     def is_bitvector(tau):
         return bool(yapi.yices_type_is_bitvector(tau))
+
+    # new in 2.8.0 (yices_type_is_ff itself is new in libyices 2.8.1: it is not in the 2.8.0 release)
+    @staticmethod
+    def is_ff(tau):
+        """Returns True if tau is a finite-field type.
+
+        Raises a YicesException if the library is too old to have yices_type_is_ff (libyices 2.8.1).
+        """
+        tau = check_id(tau, 'Types.is_ff: tau')
+        try:
+            return bool(yapi.yices_type_is_ff(tau))
+        except yapi.YicesAPIException as exc:
+            raise YicesException(msg=str(exc)) from exc
 
     @staticmethod
     def is_scalar(tau):
@@ -192,6 +301,24 @@ class Types:
         if retval == 0:
             raise YicesException('yices_scalar_type_card')
         return retval
+
+    # new in 2.8.0 (yices_ff_type_order itself is new in libyices 2.8.1: it is not in the 2.8.0 release)
+    @staticmethod
+    def ff_type_order(tau):
+        """Returns the order of the finite-field type tau, as a Python int.
+
+        Raises a YicesException if tau is not a finite-field type, or if the library is too old
+        to have yices_ff_type_order (libyices 2.8.1).
+        """
+        tau = check_id(tau, 'Types.ff_type_order: tau')
+        with temp_mpz() as order:
+            try:
+                errcode = yapi.yices_ff_type_order(tau, order)
+            except yapi.YicesAPIException as exc:
+                raise YicesException(msg=str(exc)) from exc
+            if errcode == -1:
+                raise YicesException('yices_ff_type_order')
+            return mpz_int(order)
 
     @staticmethod
     def num_children(tau):
