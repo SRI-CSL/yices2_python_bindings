@@ -8,6 +8,7 @@ class Yval:
     BOOL      = yapi.YVAL_BOOL
     RATIONAL  = yapi.YVAL_RATIONAL
     ALGEBRAIC = yapi.YVAL_ALGEBRAIC
+    FINITEFIELD = yapi.YVAL_FINITEFIELD
     BV        = yapi.YVAL_BV
     SCALAR    = yapi.YVAL_SCALAR
     TUPLE     = yapi.YVAL_TUPLE

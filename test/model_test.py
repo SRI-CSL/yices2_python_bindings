@@ -10,6 +10,7 @@ from yices.Status import Status
 from yices.Types import Types
 from yices.Terms import Terms
 from yices.Yices import Yices
+from yices.YicesException import YicesException
 
 # pylint: disable=E0401
 from .utils import define_const, assert_formula
@@ -275,4 +276,57 @@ class TestModels(unittest.TestCase):
         val = mdl.get_fraction_value(rt)
         self.assertEqual(val, frac)
 
+        mdl.dispose()
+
+    def test_finite_field_values(self):
+        """Model.get_value must handle finite-field values (YVAL_FINITEFIELD), up to arbitrary precision."""
+        import yices_api as yapi   # pylint: disable=C0415
+
+        # 2^127 - 1 is prime: a value larger than 64 bits exercises the mpz -> int conversion
+        order = 2**127 - 1
+        ff_t = yapi.yices_ff_type(yapi.yices_new_mpz(str(order)))
+        self.assertGreaterEqual(ff_t, 0)
+        small = define_const('ff_small', ff_t)
+        big = define_const('ff_big', ff_t)
+
+        mdl = Model()
+        big_val = 2**100 + 12345
+        self.assertEqual(yapi.yices_model_set_ff_mpz(mdl.model, small, yapi.yices_new_mpz(7)), 0)
+        self.assertEqual(yapi.yices_model_set_ff_mpz(mdl.model, big, yapi.yices_new_mpz(str(big_val))), 0)
+        self.assertEqual(mdl.get_value(small), 7)
+        self.assertEqual(mdl.get_value(big), big_val)
+        # values are reduced modulo the order
+        wrapped = define_const('ff_wrapped', ff_t)
+        self.assertEqual(yapi.yices_model_set_ff_mpz(mdl.model, wrapped, yapi.yices_new_mpz(str(order + 5))), 0)
+        self.assertEqual(mdl.get_value(wrapped), 5)
+
+        # without GMP this must be an exception: the library used to be called with NULL mpz values (crash)
+        import unittest.mock   # pylint: disable=C0415
+        with unittest.mock.patch.object(yapi, 'hasGMP', return_value=False):
+            with self.assertRaises(YicesException):
+                mdl.get_value(small)
+        mdl.dispose()
+
+    def test_finite_field_value_releases_gmp_objects(self):
+        """Model.get_value must clear the two mpz objects of a finite-field value, also when the C call fails."""
+        import sys   # pylint: disable=C0415
+        import unittest.mock   # pylint: disable=C0415
+        import yices_api as yapi   # pylint: disable=C0415
+
+        # yices.Model is the class in the yices namespace, so get the module from sys.modules
+        model_module = sys.modules['yices.Model']
+        ff_t = yapi.yices_ff_type(yapi.yices_new_mpz(str(2**127 - 1)))
+        const = define_const('ff_leak', ff_t)
+        mdl = Model()
+        self.assertEqual(yapi.yices_model_set_ff_mpz(mdl.model, const, yapi.yices_new_mpz(7)), 0)
+
+        with unittest.mock.patch.object(model_module, '_clear_mpz', create=True,
+                                        wraps=getattr(model_module, '_clear_mpz', None)) as clear:
+            self.assertEqual(mdl.get_value(const), 7)
+            self.assertEqual(clear.call_count, 2)
+            clear.reset_mock()
+            with unittest.mock.patch.object(yapi, 'yices_val_get_ff', return_value=-1):
+                with self.assertRaises(YicesException):
+                    mdl.get_value(const)
+            self.assertEqual(clear.call_count, 2)
         mdl.dispose()
