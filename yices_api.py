@@ -349,6 +349,22 @@ def hasGMP():
         libgmp = None
         libgmpFailed = True
         return False
+    # N.B. ctypes would pass a python str as a wchar_t* (so gmp would only see its first character),
+    # and a python int as a 32 bit int; hence the explicit prototypes, set once here.
+    libgmp.__gmpz_set_str.restype = c_int
+    libgmp.__gmpz_set_str.argtypes = [POINTER(mpz_t), c_char_p, c_int]
+    libgmp.__gmpz_set_si.restype = None
+    libgmp.__gmpz_set_si.argtypes = [POINTER(mpz_t), c_long]
+    libgmp.__gmpz_sizeinbase.restype = c_size_t
+    libgmp.__gmpz_sizeinbase.argtypes = [POINTER(mpz_t), c_int]
+    libgmp.__gmpz_get_str.restype = c_char_p
+    libgmp.__gmpz_get_str.argtypes = [c_char_p, c_int, POINTER(mpz_t)]
+    libgmp.__gmpz_clear.restype = None
+    libgmp.__gmpz_clear.argtypes = [POINTER(mpz_t)]
+    libgmp.__gmpq_set_str.restype = c_int
+    libgmp.__gmpq_set_str.argtypes = [POINTER(mpq_t), c_char_p, c_int]
+    libgmp.__gmpq_set_si.restype = None
+    libgmp.__gmpq_set_si.argtypes = [POINTER(mpq_t), c_long, c_ulong]
     sys.stderr.write('\nLoading gmp library from {0}.\n'.format(libgmppath))
     libgmpFailed = False
     return True
@@ -6394,14 +6410,9 @@ def yices_set_mpz(vmpz, val):  # pylint: disable=inconsistent-return-statements
     """Sets the value of an existing mpz object."""
     if not hasGMP():
         return False
-    # N.B. ctypes would pass a python str as a wchar_t* (so gmp would only see its first character),
-    # and a python int as a 32 bit int; hence the explicit prototypes, and the str to bytes conversion.
+    # N.B. the prototypes are set in hasGMP; a python str must be converted to bytes first
     set_str = libgmp.__gmpz_set_str
-    set_str.restype = c_int
-    set_str.argtypes = [POINTER(mpz_t), c_char_p, c_int]
     set_si = libgmp.__gmpz_set_si
-    set_si.restype = None
-    set_si.argtypes = [POINTER(mpz_t), c_long]
     if isinstance(val, str):
         ret = set_str(byref(vmpz), val.encode(), 0)
         if ret == -1:
@@ -6422,11 +6433,7 @@ def yices_get_mpz_int(vmpz):
     if not hasGMP():
         return None
     sizeinbase = libgmp.__gmpz_sizeinbase
-    sizeinbase.restype = c_size_t
-    sizeinbase.argtypes = [POINTER(mpz_t), c_int]
     get_str = libgmp.__gmpz_get_str
-    get_str.restype = c_char_p
-    get_str.argtypes = [c_char_p, c_int, POINTER(mpz_t)]
     # sizeinbase is exact or one too big; add room for the sign and the terminating NUL
     # N.B. base 16: since Python 3.11, int() and str() refuse more than 4300 digits, except in a power of two base
     buf = create_string_buffer(sizeinbase(byref(vmpz), 16) + 2)
@@ -6438,13 +6445,9 @@ def yices_set_mpq(vmpq, num, den):
     """Sets the value of an existing mpz object."""
     if not hasGMP():
         return False
-    # N.B. explicit prototypes: see yices_set_mpz
+    # N.B. the prototypes are set in hasGMP
     set_str = libgmp.__gmpq_set_str
-    set_str.restype = c_int
-    set_str.argtypes = [POINTER(mpq_t), c_char_p, c_int]
     set_si = libgmp.__gmpq_set_si
-    set_si.restype = None
-    set_si.argtypes = [POINTER(mpq_t), c_long, c_ulong]
     if isinstance(num, str):
         if isinstance(den, str):
             ret = set_str(byref(vmpq), (num +'/'+ den).encode(), 0)
